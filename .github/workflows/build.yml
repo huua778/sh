@@ -27,13 +27,23 @@ jobs:
           sdkmanager "platforms;android-34" "build-tools;34.0.0" "platform-tools" || true
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.7'
 
       - name: Build APK
-        run: gradle assembleDebug --stacktrace --info --warning-mode all
-      
+        run: |
+          set +e
+          gradle assembleDebug > build.log 2>&1
+          CODE=$?
+          if [ $CODE -ne 0 ]; then
+            echo "===== 关键编译错误 ====="
+            grep -n -C 2 -E "error:|cannot find symbol|FAILED|Exception|错误" build.log | head -n 120
+            echo "===== 日志末尾 ====="
+            tail -n 40 build.log
+            exit $CODE
+          fi
+
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
