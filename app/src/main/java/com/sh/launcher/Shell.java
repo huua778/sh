@@ -2,6 +2,7 @@ package com.sh.launcher;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.util.Base64;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -40,16 +41,15 @@ public final class Shell {
     }
 
     public interface Sink {
-        void onLine(String line);
+        default void onLine(String line) {}
+        default void onOutput(String text) {}
         void onExit(int code);
     }
 
-    /** 单引号转义 */
     private static String quote(String s) {
         return "'" + s.replace("'", "'\\''") + "'";
     }
 
-    /** 用 su 检查路径是否存在 */
     public static boolean existsAsRoot(String path) {
         try {
             Process p = new ProcessBuilder(suPath, "-c",
@@ -65,7 +65,6 @@ public final class Shell {
         }
     }
 
-    /** 用 su 读文件前 4 字节判断是否 ELF */
     public static boolean isElfAsRoot(String path) {
         try {
             Process p = new ProcessBuilder(suPath, "-c", "head -c 4 " + quote(path))
@@ -80,12 +79,10 @@ public final class Shell {
         }
     }
 
-    /** 用 su 列出目录，返回条目列表（目录优先，再按名字排序） */
     public static List<Entry> listDir(String path) {
         List<Entry> result = new ArrayList<>();
         try {
-            ProcessBuilder pb = new ProcessBuilder(suPath, "-c",
-                    "ls -1ap " + quote(path));
+            ProcessBuilder pb = new ProcessBuilder(suPath, "-c", "ls -1ap " + quote(path));
             pb.redirectErrorStream(true);
             Process p = pb.start();
             try (BufferedReader r = new BufferedReader(
@@ -108,25 +105,36 @@ public final class Shell {
         return result;
     }
 
-    /** 用 su 执行文件：ELF 直接执行，其它用 sh 执行，输出经 Sink 回传 */
+    /** 用 su 写文本文件（通过 base64 避免特殊字符转义问题） */
+    public static boolean writeFileAsRoot(String path, String content) {
+        try {
+            String b64 = Base64.encodeToString(
+                    content.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+            String dir = path.substring(0, path.lastIndexOf('/'));
+            String cmd = "mkdir -p " + quote(dir) + " && echo " + b64
+                    + " | base64 -d > " + quote(path);
+            Process p = new ProcessBuilder(suPath, "-c", cmd)
+                    .redirectErrorStream(true).start();
+            return p.waitFor() == 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 兼容旧 RunService 的单次执行 */
     public static void runAsRoot(String path, Sink sink) {
         new Thread(() -> {
             int exit = -1;
             try {
                 String q = quote(path);
-                String cmdStr = isElfAsRoot(path)
-                        ? (q + " 2>&1")
-                        : ("sh " + q + " 2>&1");
-
+                String cmdStr = isElfAsRoot(path) ? (q + " 2>&1") : ("sh " + q + " 2>&1");
                 List<String> cmd = new ArrayList<>();
                 cmd.add(suPath);
                 cmd.add("-c");
                 cmd.add(cmdStr);
-
                 ProcessBuilder pb = new ProcessBuilder(cmd);
                 pb.redirectErrorStream(true);
                 Process p = pb.start();
-
                 try (BufferedReader r = new BufferedReader(
                         new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
                     String line;
@@ -141,6 +149,74 @@ public final class Shell {
                 if (sink != null) sink.onExit(exit);
             }
         }, "shell-run").start();
+    }
+
+    /** 交互式会话，支持向 stdin 写内容 */
+    public static class Session {
+        private Process process;
+        private BufferedWriter stdin;
+        private volatile boolean alive;
+
+        public boolean isAlive() { return alive; }
+
+        public void sendLine(String line) {
+            if (!alive || stdin == null) return;
+            try {
+                stdin.write(line);
+                stdin.write("\n");
+                stdin.flush();
+            } catch (IOException ignored) {}
+        }
+
+        public void sendKey(String key) {
+            if (!alive || stdin == null) return;
+            try {
+                stdin.write(key);
+                stdin.flush();
+            } catch (IOException ignored) {}
+        }
+
+        public void close() {
+            alive = false;
+            try { if (stdin != null) stdin.close(); } catch (Exception ignored) {}
+            if (process != null) process.destroy();
+        }
+    }
+
+    public static Session startInteractive(String cmdStr, Sink sink) {
+        Session session = new Session();
+        new Thread(() -> {
+            int exit = -1;
+            try {
+                List<String> cmd = new ArrayList<>();
+                cmd.add(suPath);
+                cmd.add("-c");
+                cmd.add("export TERM=xterm-256color; " + cmdStr);
+
+                ProcessBuilder pb = new ProcessBuilder(cmd);
+                pb.redirectErrorStream(true);
+                Process p = pb.start();
+                session.process = p;
+                session.stdin = new BufferedWriter(
+                        new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8));
+                session.alive = true;
+
+                InputStream in = p.getInputStream();
+                byte[] buf = new byte[1024];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    String chunk = new String(buf, 0, n, StandardCharsets.UTF_8);
+                    if (sink != null) sink.onOutput(chunk);
+                }
+                exit = p.waitFor();
+            } catch (Exception e) {
+                if (sink != null) sink.onOutput("ERROR: " + e.getMessage() + "\n");
+            } finally {
+                session.alive = false;
+                if (sink != null) sink.onExit(exit);
+            }
+        }, "shell-pty").start();
+        return session;
     }
 
     public static class Entry {
