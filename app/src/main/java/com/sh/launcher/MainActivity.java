@@ -69,8 +69,9 @@ public class MainActivity extends Activity {
         stop.setOnClickListener(v -> {
             if (session != null) {
                 session.close();
-                appendRaw("\n[已停止]\n");
+                session = null;
             }
+            appendRaw("\n[已停止]\n");
         });
         top.addView(stop);
 
@@ -108,7 +109,9 @@ public class MainActivity extends Activity {
             b.setText(k[0]);
             b.setTextSize(12);
             b.setOnClickListener(v -> {
-                if (session != null) session.sendKey(k[1]);
+                if (session != null && session.isAlive()) {
+                    session.sendKey(k[1]);
+                }
             });
             keys.addView(b);
         }
@@ -162,7 +165,7 @@ public class MainActivity extends Activity {
         String text = inputLine.getText().toString();
         inputLine.setText("");
         if (session == null || !session.isAlive()) {
-            appendRaw("\n[会话未启动或已结束]\n");
+            appendRaw("\n[会话未启动或已结束，请重新点「启动菜单」]\n");
             return;
         }
         if (!session.isUsingPty()) {
@@ -245,8 +248,18 @@ public class MainActivity extends Activity {
                 });
                 return;
             }
-            String q = "'" + target.replace("'", "'\\''") + "'";
-            final String cmd = "sh " + q;
+
+            int slash = target.lastIndexOf('/');
+            String dir = slash > 0 ? target.substring(0, slash) : "/";
+            String dirEsc = dir.replace("'", "'\\''");
+            String targetEsc = target.replace("'", "'\\''");
+
+            final String cmd = "cd '" + dirEsc + "'"
+                    + " && export HOME='" + dirEsc + "'"
+                    + " && export PWD='" + dirEsc + "'"
+                    + " && export PATH=\"/system/bin:/system/xbin:/data/adb:/data/adb/bin:/vendor/bin:/sbin:$PATH\""
+                    + " && sh '" + targetEsc + "'";
+
             runOnUiThread(() -> {
                 buffer.clear();
                 termView.setText("");
@@ -259,7 +272,10 @@ public class MainActivity extends Activity {
 
                     @Override
                     public void onExit(int code) {
-                        runOnUiThread(() -> appendRaw("\n[进程结束，返回码: " + code + "]\n"));
+                        runOnUiThread(() -> {
+                            session = null;
+                            appendRaw("\n[进程结束，返回码: " + code + "]\n");
+                        });
                     }
                 });
             });
@@ -287,7 +303,6 @@ public class MainActivity extends Activity {
         if (session != null) session.close();
     }
 
-    /** 简化 ANSI/VT100 终端缓冲区：支持清屏、光标归位、颜色、\r 覆盖、退格 */
     static class TerminalBuffer {
         static class Row {
             StringBuilder text = new StringBuilder();
@@ -326,7 +341,6 @@ public class MainActivity extends Activity {
         private int cursorCol = 0;
         private int currentColor = Color.WHITE;
 
-        // 0=normal, 1=ESC, 2=CSI, 3=OSC
         private int state = 0;
         private final StringBuilder csi = new StringBuilder();
 
@@ -481,7 +495,6 @@ public class MainActivity extends Activity {
                 Row row = rows.get(i);
                 int lineStart = sb.length();
                 sb.append(row.text);
-                // 按连续同色分段加 ForegroundColorSpan
                 int j = 0;
                 while (j < row.colors.size()) {
                     int color = row.colors.get(j);
