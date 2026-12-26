@@ -105,7 +105,6 @@ public final class Shell {
         return result;
     }
 
-    /** 用 su 写文本文件（通过 base64 避免特殊字符转义问题） */
     public static boolean writeFileAsRoot(String path, String content) {
         try {
             String b64 = Base64.encodeToString(
@@ -121,7 +120,22 @@ public final class Shell {
         }
     }
 
-    /** 兼容旧 RunService 的单次执行 */
+    /** 新增：强制结束所有 sh 进程（root） */
+    public static int killShProcesses() {
+        try {
+            Process p = new ProcessBuilder(suPath, "-c",
+                    "pkill -9 -x sh 2>/dev/null; " +
+                    "killall -9 sh 2>/dev/null; " +
+                    "pkill -9 -f '/system/bin/sh' 2>/dev/null; " +
+                    "true")
+                    .redirectErrorStream(true).start();
+            p.waitFor();
+            return 0;
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
     public static void runAsRoot(String path, Sink sink) {
         new Thread(() -> {
             int exit = -1;
@@ -151,7 +165,6 @@ public final class Shell {
         }, "shell-run").start();
     }
 
-    /** 交互式会话，支持向 stdin 写内容 */
     public static class Session {
         private Process process;
         private BufferedWriter stdin;
@@ -178,8 +191,17 @@ public final class Shell {
 
         public void close() {
             alive = false;
-            try { if (stdin != null) stdin.close(); } catch (Exception ignored) {}
-            if (process != null) process.destroy();
+            try {
+                if (stdin != null) {
+                    stdin.write("\u0003");
+                    stdin.write("\nexit\n");
+                    stdin.flush();
+                    stdin.close();
+                }
+            } catch (Exception ignored) {}
+            if (process != null) {
+                try { process.destroy(); } catch (Exception ignored) {}
+            }
         }
     }
 
