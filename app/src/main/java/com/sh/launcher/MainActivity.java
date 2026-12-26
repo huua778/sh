@@ -19,6 +19,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.ArrayList;
+
 public class MainActivity extends Activity {
 
     private static final int REQ_PICK = 1001;
@@ -27,7 +29,7 @@ public class MainActivity extends Activity {
     private TextView termView;
     private ScrollView scrollView;
     private EditText inputLine;
-    private final SpannableStringBuilder screen = new SpannableStringBuilder();
+    private final TerminalBuffer buffer = new TerminalBuffer();
     private Shell.Session session;
 
     @Override
@@ -40,7 +42,6 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Color.BLACK);
         root.setPadding(8, 16, 8, 8);
 
-        // 顶部按钮栏：改成横向滚动，避免按钮太多被挤出屏幕
         HorizontalScrollView topHsv = new HorizontalScrollView(this);
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
@@ -73,7 +74,6 @@ public class MainActivity extends Activity {
         });
         top.addView(stop);
 
-        // 新增：结束 SH 进程按钮
         Button killSh = new Button(this);
         killSh.setText("结束SH进程");
         killSh.setOnClickListener(v -> killShProcesses());
@@ -161,9 +161,14 @@ public class MainActivity extends Activity {
     private void sendInput() {
         String text = inputLine.getText().toString();
         inputLine.setText("");
-        if (session != null && session.isAlive()) {
-            session.sendLine(text);
+        if (session == null || !session.isAlive()) {
+            appendRaw("\n[会话未启动或已结束]\n");
+            return;
         }
+        if (!session.isUsingPty()) {
+            appendRaw(text + "\n");
+        }
+        session.sendLine(text);
     }
 
     private void openBrowser() {
@@ -177,9 +182,7 @@ public class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_PICK && resultCode == RESULT_OK && data != null) {
             String path = data.getStringExtra(FileBrowserActivity.RESULT_PATH);
-            if (path != null) {
-                startMenu(path);
-            }
+            if (path != null) startMenu(path);
         }
     }
 
@@ -189,7 +192,7 @@ public class MainActivity extends Activity {
                 "BASE='/sdcard/launcher_scripts'\n" +
                 "mkdir -p \"$BASE\" 2>/dev/null\n" +
                 "GREEN='\\033[32m'; YELLOW='\\033[33m'; RED='\\033[31m'; NC='\\033[0m'\n" +
-                "clear 2>/dev/null\n" +
+                "printf '\\033[2J\\033[H'\n" +
                 "while true; do\n" +
                 "  printf \"${YELLOW}=== 脚本启动器（无白名单）===${NC}\\n\"\n" +
                 "  printf \"脚本目录: $BASE\\n\\n\"\n" +
@@ -245,7 +248,7 @@ public class MainActivity extends Activity {
             String q = "'" + target.replace("'", "'\\''") + "'";
             final String cmd = "sh " + q;
             runOnUiThread(() -> {
-                screen.clear();
+                buffer.clear();
                 termView.setText("");
                 appendRaw("启动命令: " + cmd + "\n\n");
                 session = Shell.startInteractive(cmd, new Shell.Sink() {
@@ -264,71 +267,257 @@ public class MainActivity extends Activity {
     }
 
     private void appendRaw(String s) {
-        screen.append(s);
-        termView.setText(screen);
-        scrollView.post(() -> scrollView.fullScroll(View.FOCUS_DOWN));
+        buffer.feed(s);
+        render();
     }
 
     private void appendAnsi(String text) {
-        int currentColor = Color.WHITE;
-        int i = 0;
-        int start = 0;
-        while (i < text.length()) {
-            if (text.charAt(i) == '\u001b' && i + 1 < text.length() && text.charAt(i + 1) == '[') {
-                if (i > start) appendColored(text.substring(start, i), currentColor);
-                int j = text.indexOf('m', i + 2);
-                if (j == -1) {
-                    start = i;
-                    break;
-                }
-                String codeStr = text.substring(i + 2, j);
-                for (String c : codeStr.split(";")) {
-                    int code = parseIntSafe(c);
-                    if (code == 0 || code == 39) currentColor = Color.WHITE;
-                    else if (code >= 30 && code <= 37) currentColor = ansiColor(code - 30);
-                    else if (code >= 90 && code <= 97) currentColor = ansiBright(code - 90);
-                }
-                i = j + 1;
-                start = i;
-            } else {
-                i++;
-            }
-        }
-        if (start < text.length()) appendColored(text.substring(start), currentColor);
-        termView.setText(screen);
+        buffer.feed(text);
+        render();
+    }
+
+    private void render() {
+        termView.setText(buffer.toSpannable());
         scrollView.post(() -> scrollView.fullScroll(View.FOCUS_DOWN));
-    }
-
-    private void appendColored(String s, int color) {
-        int startPos = screen.length();
-        screen.append(s);
-        screen.setSpan(new ForegroundColorSpan(color), startPos, screen.length(),
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-    }
-
-    private int parseIntSafe(String s) {
-        try { return Integer.parseInt(s.trim()); } catch (Exception e) { return -1; }
-    }
-
-    private int ansiColor(int idx) {
-        int[] c = {
-                0xFF000000, 0xFFCD0000, 0xFF00CD00, 0xFFCDCD00,
-                0xFF0000EE, 0xFFCD00CD, 0xFF00CDCD, 0xFFE5E5E5
-        };
-        return idx >= 0 && idx < c.length ? c[idx] : Color.WHITE;
-    }
-
-    private int ansiBright(int idx) {
-        int[] c = {
-                0xFF7F7F7F, 0xFFFF0000, 0xFF00FF00, 0xFFFFFF00,
-                0xFF5C5CFF, 0xFFFF00FF, 0xFF00FFFF, 0xFFFFFFFF
-        };
-        return idx >= 0 && idx < c.length ? c[idx] : Color.WHITE;
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
         if (session != null) session.close();
+    }
+
+    /** 简化 ANSI/VT100 终端缓冲区：支持清屏、光标归位、颜色、\r 覆盖、退格 */
+    static class TerminalBuffer {
+        static class Row {
+            StringBuilder text = new StringBuilder();
+            ArrayList<Integer> colors = new ArrayList<>();
+
+            void ensure(int len, int color) {
+                while (text.length() < len) {
+                    text.append(' ');
+                    colors.add(color);
+                }
+            }
+
+            void put(int col, char ch, int color) {
+                ensure(col, color);
+                if (col == text.length()) {
+                    text.append(ch);
+                    colors.add(color);
+                } else {
+                    text.setCharAt(col, ch);
+                    colors.set(col, color);
+                }
+            }
+
+            void truncate(int len) {
+                if (len < text.length()) {
+                    text.setLength(Math.max(0, len));
+                    while (colors.size() > text.length()) {
+                        colors.remove(colors.size() - 1);
+                    }
+                }
+            }
+        }
+
+        private final ArrayList<Row> rows = new ArrayList<>();
+        private int cursorRow = 0;
+        private int cursorCol = 0;
+        private int currentColor = Color.WHITE;
+
+        // 0=normal, 1=ESC, 2=CSI, 3=OSC
+        private int state = 0;
+        private final StringBuilder csi = new StringBuilder();
+
+        void clear() {
+            rows.clear();
+            cursorRow = 0;
+            cursorCol = 0;
+            currentColor = Color.WHITE;
+            state = 0;
+            csi.setLength(0);
+        }
+
+        private Row ensureRow(int r) {
+            while (rows.size() <= r) rows.add(new Row());
+            return rows.get(r);
+        }
+
+        void feed(String s) {
+            if (s == null || s.isEmpty()) return;
+            for (int i = 0; i < s.length(); i++) {
+                char ch = s.charAt(i);
+                if (state == 0) {
+                    if (ch == '\u001b') {
+                        state = 1;
+                    } else {
+                        putChar(ch);
+                    }
+                } else if (state == 1) {
+                    if (ch == '[') {
+                        state = 2;
+                        csi.setLength(0);
+                    } else if (ch == ']') {
+                        state = 3;
+                        csi.setLength(0);
+                    } else {
+                        state = 0;
+                    }
+                } else if (state == 2) {
+                    if (ch >= 0x40 && ch <= 0x7E) {
+                        handleCsi(csi.toString(), ch);
+                        state = 0;
+                    } else {
+                        csi.append(ch);
+                    }
+                } else if (state == 3) {
+                    if (ch == '\u0007') {
+                        state = 0;
+                    } else if (ch == '\u001b') {
+                        state = 1;
+                    }
+                }
+            }
+        }
+
+        private void putChar(char ch) {
+            if (ch == '\r') {
+                cursorCol = 0;
+                return;
+            }
+            if (ch == '\n') {
+                cursorRow++;
+                cursorCol = 0;
+                ensureRow(cursorRow);
+                return;
+            }
+            if (ch == '\b') {
+                if (cursorCol > 0) cursorCol--;
+                return;
+            }
+            if (ch == '\t') {
+                cursorCol = ((cursorCol / 8) + 1) * 8;
+                return;
+            }
+            if (ch < 0x20) return;
+            Row row = ensureRow(cursorRow);
+            row.put(cursorCol, ch, currentColor);
+            cursorCol++;
+        }
+
+        private void handleCsi(String params, char cmd) {
+            if (cmd == 'm') {
+                String[] parts = params.split(";");
+                for (String p : parts) {
+                    int code = parseIntSafe(p);
+                    if (code == 0 || code == 39) {
+                        currentColor = Color.WHITE;
+                    } else if (code >= 30 && code <= 37) {
+                        currentColor = ansiColor(code - 30);
+                    } else if (code >= 90 && code <= 97) {
+                        currentColor = ansiBright(code - 90);
+                    }
+                }
+                return;
+            }
+
+            if (cmd == 'J') {
+                int mode = parseIntSafe(params);
+                if (params.isEmpty() || mode == 2 || mode == 3) {
+                    rows.clear();
+                    cursorRow = 0;
+                    cursorCol = 0;
+                    ensureRow(0);
+                } else if (mode == 0) {
+                    Row r = ensureRow(cursorRow);
+                    r.truncate(cursorCol);
+                    while (rows.size() > cursorRow + 1) {
+                        rows.remove(rows.size() - 1);
+                    }
+                }
+                return;
+            }
+
+            if (cmd == 'H' || cmd == 'f') {
+                int r = 1, c = 1;
+                if (!params.isEmpty()) {
+                    String[] parts = params.split(";");
+                    if (parts.length >= 1 && !parts[0].isEmpty()) r = parseIntSafe(parts[0]);
+                    if (parts.length >= 2 && !parts[1].isEmpty()) c = parseIntSafe(parts[1]);
+                }
+                cursorRow = Math.max(0, r - 1);
+                cursorCol = Math.max(0, c - 1);
+                ensureRow(cursorRow);
+                return;
+            }
+
+            if (cmd == 'K') {
+                int mode = parseIntSafe(params);
+                Row r = ensureRow(cursorRow);
+                if (params.isEmpty() || mode == 0) {
+                    r.truncate(cursorCol);
+                } else if (mode == 2) {
+                    r.truncate(0);
+                }
+                return;
+            }
+
+            if (cmd == 'A') {
+                cursorRow = Math.max(0, cursorRow - Math.max(1, parseIntSafe(params)));
+            } else if (cmd == 'B') {
+                cursorRow += Math.max(1, parseIntSafe(params));
+                ensureRow(cursorRow);
+            } else if (cmd == 'C') {
+                cursorCol += Math.max(1, parseIntSafe(params));
+            } else if (cmd == 'D') {
+                cursorCol = Math.max(0, cursorCol - Math.max(1, parseIntSafe(params)));
+            }
+        }
+
+        SpannableStringBuilder toSpannable() {
+            SpannableStringBuilder sb = new SpannableStringBuilder();
+            for (int i = 0; i < rows.size(); i++) {
+                Row row = rows.get(i);
+                int lineStart = sb.length();
+                sb.append(row.text);
+                // 按连续同色分段加 ForegroundColorSpan
+                int j = 0;
+                while (j < row.colors.size()) {
+                    int color = row.colors.get(j);
+                    int k = j + 1;
+                    while (k < row.colors.size() && row.colors.get(k) == color) k++;
+                    if (color != Color.WHITE) {
+                        sb.setSpan(new ForegroundColorSpan(color),
+                                lineStart + j, lineStart + k,
+                                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    }
+                    j = k;
+                }
+                sb.append('\n');
+            }
+            return sb;
+        }
+
+        private int parseIntSafe(String s) {
+            if (s == null || s.isEmpty()) return 0;
+            try { return Integer.parseInt(s.trim()); } catch (Exception e) { return 0; }
+        }
+
+        private int ansiColor(int idx) {
+            int[] c = {
+                    0xFF000000, 0xFFCD0000, 0xFF00CD00, 0xFFCDCD00,
+                    0xFF0000EE, 0xFFCD00CD, 0xFF00CDCD, 0xFFE5E5E5
+            };
+            return idx >= 0 && idx < c.length ? c[idx] : Color.WHITE;
+        }
+
+        private int ansiBright(int idx) {
+            int[] c = {
+                    0xFF7F7F7F, 0xFFFF0000, 0xFF00FF00, 0xFFFFFF00,
+                    0xFF5C5CFF, 0xFFFF00FF, 0xFF00FFFF, 0xFFFFFFFF
+            };
+            return idx >= 0 && idx < c.length ? c[idx] : Color.WHITE;
+        }
     }
 }
