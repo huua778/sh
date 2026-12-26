@@ -40,6 +40,8 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Color.BLACK);
         root.setPadding(8, 16, 8, 8);
 
+        // 顶部按钮栏：改成横向滚动，避免按钮太多被挤出屏幕
+        HorizontalScrollView topHsv = new HorizontalScrollView(this);
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
 
@@ -71,7 +73,14 @@ public class MainActivity extends Activity {
         });
         top.addView(stop);
 
-        root.addView(top);
+        // 新增：结束 SH 进程按钮
+        Button killSh = new Button(this);
+        killSh.setText("结束SH进程");
+        killSh.setOnClickListener(v -> killShProcesses());
+        top.addView(killSh);
+
+        topHsv.addView(top);
+        root.addView(topHsv);
 
         scrollView = new ScrollView(this);
         termView = new TextView(this);
@@ -84,7 +93,6 @@ public class MainActivity extends Activity {
         root.addView(scrollView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // 底部快捷键栏
         HorizontalScrollView hsv = new HorizontalScrollView(this);
         LinearLayout keys = new LinearLayout(this);
         keys.setOrientation(LinearLayout.HORIZONTAL);
@@ -107,7 +115,6 @@ public class MainActivity extends Activity {
         hsv.addView(keys);
         root.addView(hsv);
 
-        // 底部输入行
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
 
@@ -134,6 +141,21 @@ public class MainActivity extends Activity {
         setContentView(root);
 
         generateDefaultMenu();
+    }
+
+    private void killShProcesses() {
+        if (session != null) {
+            session.close();
+            session = null;
+        }
+        appendRaw("\n[正在结束 sh 进程...]\n");
+        new Thread(() -> {
+            Shell.killShProcesses();
+            runOnUiThread(() -> {
+                appendRaw("[已结束 sh 进程]\n");
+                Toast.makeText(MainActivity.this, "已结束 sh 进程", Toast.LENGTH_SHORT).show();
+            });
+        }, "kill-sh").start();
     }
 
     private void sendInput() {
