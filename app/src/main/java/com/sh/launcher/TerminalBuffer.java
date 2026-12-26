@@ -501,7 +501,7 @@ final class TerminalBuffer {
                     segFg = fg;
                     segBg = bg;
                 }
-                sb.appendCodePoint(cp);
+                sb.append(new String(Character.toChars(cp)));
             }
             flushSegment(sb, segStart, sb.length(), segFg, segBg);
             sb.append('\n');
