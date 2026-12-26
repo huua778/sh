@@ -3,7 +3,6 @@ package com.sh.launcher;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
-import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
@@ -14,10 +13,6 @@ import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * 用 su 列目录，可浏览根目录（/、/system、/data、/sdcard ...）。
- * 点击目录进入，点击文件返回路径。
- */
 public class FileBrowserActivity extends Activity {
 
     public static final String EXTRA_START = "start_path";
@@ -39,7 +34,6 @@ public class FileBrowserActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(16, 16, 16, 16);
 
-        // 路径输入 + 跳转
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
 
@@ -56,10 +50,8 @@ public class FileBrowserActivity extends Activity {
             load(p);
         });
         top.addView(go);
-
         root.addView(top);
 
-        // 上一级
         Button up = new Button(this);
         up.setText("上一级");
         up.setOnClickListener(v -> {
@@ -70,7 +62,6 @@ public class FileBrowserActivity extends Activity {
         });
         root.addView(up);
 
-        // 列表
         listView = new ListView(this);
         adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, display);
         listView.setAdapter(adapter);
