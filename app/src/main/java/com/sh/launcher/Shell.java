@@ -120,7 +120,6 @@ public final class Shell {
         }
     }
 
-    /** 新增：强制结束所有 sh 进程（root） */
     public static int killShProcesses() {
         try {
             Process p = new ProcessBuilder(suPath, "-c",
@@ -165,12 +164,28 @@ public final class Shell {
         }, "shell-run").start();
     }
 
+    private static boolean hasScriptCommand() {
+        try {
+            Process p = new ProcessBuilder(suPath, "-c", "command -v script 2>/dev/null")
+                    .redirectErrorStream(true).start();
+            BufferedReader r = new BufferedReader(
+                    new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
+            String line = r.readLine();
+            p.waitFor();
+            return line != null && !line.trim().isEmpty();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public static class Session {
         private Process process;
         private BufferedWriter stdin;
         private volatile boolean alive;
+        private boolean usingPty;
 
         public boolean isAlive() { return alive; }
+        public boolean isUsingPty() { return usingPty; }
 
         public void sendLine(String line) {
             if (!alive || stdin == null) return;
@@ -207,13 +222,26 @@ public final class Shell {
 
     public static Session startInteractive(String cmdStr, Sink sink) {
         Session session = new Session();
+        boolean usePty = hasScriptCommand();
+        session.usingPty = usePty;
+
         new Thread(() -> {
             int exit = -1;
             try {
+                String env = "export TERM=xterm-256color LINES=40 COLUMNS=80; ";
+                String runCmd;
+                if (usePty) {
+                    String inner = env + cmdStr;
+                    String escaped = inner.replace("'", "'\\''");
+                    runCmd = "script -q -c '" + escaped + "' /dev/null";
+                } else {
+                    runCmd = env + cmdStr;
+                }
+
                 List<String> cmd = new ArrayList<>();
                 cmd.add(suPath);
                 cmd.add("-c");
-                cmd.add("export TERM=xterm-256color; " + cmdStr);
+                cmd.add(runCmd);
 
                 ProcessBuilder pb = new ProcessBuilder(cmd);
                 pb.redirectErrorStream(true);
@@ -223,16 +251,18 @@ public final class Shell {
                         new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8));
                 session.alive = true;
 
-                InputStream in = p.getInputStream();
-                byte[] buf = new byte[1024];
-                int n;
-                while ((n = in.read(buf)) != -1) {
-                    String chunk = new String(buf, 0, n, StandardCharsets.UTF_8);
-                    if (sink != null) sink.onOutput(chunk);
+                try (InputStreamReader reader = new InputStreamReader(
+                        p.getInputStream(), StandardCharsets.UTF_8)) {
+                    char[] buf = new char[1024];
+                    int n;
+                    while ((n = reader.read(buf)) != -1) {
+                        String chunk = new String(buf, 0, n);
+                        if (sink != null) sink.onOutput(chunk);
+                    }
                 }
                 exit = p.waitFor();
             } catch (Exception e) {
-                if (sink != null) sink.onOutput("ERROR: " + e.getMessage() + "\n");
+                if (sink != null) sink.onOutput("\nERROR: " + e.getMessage() + "\n");
             } finally {
                 session.alive = false;
                 if (sink != null) sink.onExit(exit);
