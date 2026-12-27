@@ -80,6 +80,15 @@ public class MainActivity extends Activity {
         killSh.setText("结束SH进程");
         killSh.setOnClickListener(v -> killShProcesses());
         top.addView(killSh);
+        
+        Button fm = new Button(this);
+fm.setText("文件管理");
+fm.setOnClickListener(v -> {
+    Intent i = new Intent(this, FileManagerActivity.class);
+    i.putExtra(FileManagerActivity.EXTRA_START, "/sdcard");
+    startActivityForResult(i, REQ_PICK);
+});
+top.addView(fm);
 
         topHsv.addView(top);
         root.addView(topHsv);
