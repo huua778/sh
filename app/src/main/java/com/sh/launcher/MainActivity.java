@@ -1,17 +1,21 @@
 package com.sh.launcher;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
 import android.text.method.ScrollingMovementMethod;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
-import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -21,12 +25,17 @@ import android.widget.Toast;
 public class MainActivity extends Activity {
 
     private static final int REQ_PICK = 1001;
+    private static final int REQ_MANAGE = 1002;
     private static final String MENU_PATH = "/sdcard/launcher_menu.sh";
     private static final long RENDER_THROTTLE_MS = 40L;
 
     private TextView termView;
+    private TextView statusPill;
+    private TextView terminalSubtitle;
     private ScrollView scrollView;
+    private EditText pathInput;
     private EditText inputLine;
+
     private final TerminalBuffer buffer = new TerminalBuffer();
     private Shell.Session session;
 
@@ -37,123 +46,266 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Shell.init(this);
+        GlassUi.applyWindowColors(this);
+
+        FrameLayout rootFrame = new FrameLayout(this);
+        rootFrame.addView(GlassUi.ambientBackground(this),
+                new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.BLACK);
-        root.setPadding(8, 16, 8, 8);
+        int pad = GlassUi.dp(this, 14);
+        root.setPadding(pad, GlassUi.dp(this, 12), pad, GlassUi.dp(this, 12));
 
-        HorizontalScrollView topHsv = new HorizontalScrollView(this);
-        LinearLayout top = new LinearLayout(this);
-        top.setOrientation(LinearLayout.HORIZONTAL);
+        // 顶部标题栏
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
 
-        Button pick = new Button(this);
-        pick.setText("选择脚本");
-        pick.setOnClickListener(v -> openBrowser());
-        top.addView(pick);
+        LinearLayout titleBox = new LinearLayout(this);
+        titleBox.setOrientation(LinearLayout.VERTICAL);
+        titleBox.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
 
-        Button start = new Button(this);
-        start.setText("启动菜单");
-        start.setOnClickListener(v -> startMenu(null));
-        top.addView(start);
+        TextView title = new TextView(this);
+        title.setText("GLASS LAUNCHER");
+        title.setTextColor(GlassUi.TEXT_PRIMARY);
+        title.setTextSize(19);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setLetterSpacing(0.08f);
+        titleBox.addView(title);
 
-        Button reset = new Button(this);
-        reset.setText("重置菜单");
-        reset.setOnClickListener(v -> {
-            generateDefaultMenu();
-            Toast.makeText(this, "已重置 " + MENU_PATH, Toast.LENGTH_SHORT).show();
-        });
-        top.addView(reset);
+        TextView sub = new TextView(this);
+        sub.setText("Root Terminal · Script & File Manager");
+        sub.setTextColor(GlassUi.TEXT_SECONDARY);
+        sub.setTextSize(11);
+        titleBox.addView(sub);
 
-        Button stop = new Button(this);
-        stop.setText("停止");
-        stop.setOnClickListener(v -> {
-            if (session != null) {
-                session.close();
-                session = null;
-            }
-            appendRaw("\n[已停止]\n");
-        });
-        top.addView(stop);
+        header.addView(titleBox);
 
-        Button killSh = new Button(this);
-        killSh.setText("结束SH进程");
-        killSh.setOnClickListener(v -> killShProcesses());
-        top.addView(killSh);
-        
-        Button fm = new Button(this);
-fm.setText("文件管理");
-fm.setOnClickListener(v -> {
-    Intent i = new Intent(this, FileManagerActivity.class);
-    i.putExtra(FileManagerActivity.EXTRA_START, "/sdcard");
-    startActivityForResult(i, REQ_PICK);
-});
-top.addView(fm);
+        statusPill = GlassUi.pill(this, "● READY", GlassUi.ACCENT_GREEN);
+        header.addView(statusPill);
+        root.addView(header);
 
-        topHsv.addView(top);
-        root.addView(topHsv);
+        // 工具芯片栏
+        HorizontalScrollView toolHsv = new HorizontalScrollView(this);
+        toolHsv.setHorizontalScrollBarEnabled(false);
+        LinearLayout toolRow = new LinearLayout(this);
+        toolRow.setOrientation(LinearLayout.HORIZONTAL);
+        toolRow.setPadding(0, GlassUi.dp(this, 12), 0, GlassUi.dp(this, 4));
+
+        toolRow.addView(GlassUi.chip(this, "选择脚本", true, GlassUi.ACCENT_CYAN,
+                v -> openPicker(REQ_PICK)));
+        toolRow.addView(space());
+        toolRow.addView(GlassUi.chip(this, "文件管理", false, 0,
+                v -> openPicker(REQ_MANAGE)));
+        toolRow.addView(space());
+        toolRow.addView(GlassUi.chip(this, "启动菜单", true, GlassUi.ACCENT_GREEN,
+                v -> startMenu(pathInput.getText().toString().trim())));
+        toolRow.addView(space());
+        toolRow.addView(GlassUi.chip(this, "停止", false, 0, v -> stopSession()));
+        toolRow.addView(space());
+        toolRow.addView(GlassUi.chip(this, "结束SH", true, GlassUi.ACCENT_RED,
+                v -> killShProcesses()));
+        toolRow.addView(space());
+        toolRow.addView(GlassUi.chip(this, "重置菜单", false, 0,
+                v -> resetDefaultMenu()));
+
+        toolHsv.addView(toolRow);
+        root.addView(toolHsv);
+
+        // 脚本路径玻璃卡
+        LinearLayout pathCard = new LinearLayout(this);
+        pathCard.setOrientation(LinearLayout.VERTICAL);
+        pathCard.setPadding(GlassUi.dp(this, 12), GlassUi.dp(this, 10),
+                GlassUi.dp(this, 12), GlassUi.dp(this, 10));
+        pathCard.setBackground(GlassUi.glassCard(this));
+
+        TextView pathLabel = new TextView(this);
+        pathLabel.setText("TARGET SCRIPT / 目标脚本");
+        pathLabel.setTextColor(GlassUi.TEXT_SECONDARY);
+        pathLabel.setTextSize(10);
+        pathLabel.setLetterSpacing(0.08f);
+        pathCard.addView(pathLabel);
+
+        LinearLayout pathRow = new LinearLayout(this);
+        pathRow.setOrientation(LinearLayout.HORIZONTAL);
+        pathRow.setGravity(Gravity.CENTER_VERTICAL);
+        pathRow.setPadding(0, GlassUi.dp(this, 6), 0, 0);
+
+        pathInput = GlassUi.input(this, "/sdcard/launcher_menu.sh", true);
+        pathInput.setText(MENU_PATH);
+        pathInput.setTextSize(12);
+        pathInput.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+        pathRow.addView(pathInput);
+
+        pathRow.addView(space());
+        pathRow.addView(GlassUi.chip(this, "浏览", true, GlassUi.ACCENT_CYAN,
+                v -> openPicker(REQ_PICK)));
+
+        pathCard.addView(pathRow);
+        LinearLayout.LayoutParams pathCardLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, -2);
+        pathCardLp.topMargin = GlassUi.dp(this, 8);
+        root.addView(pathCard, pathCardLp);
+
+        // 终端玻璃卡片
+        LinearLayout terminalCard = new LinearLayout(this);
+        terminalCard.setOrientation(LinearLayout.VERTICAL);
+        terminalCard.setBackground(GlassUi.terminalCard(this));
+
+        LinearLayout termHeader = new LinearLayout(this);
+        termHeader.setOrientation(LinearLayout.HORIZONTAL);
+        termHeader.setGravity(Gravity.CENTER_VERTICAL);
+        termHeader.setPadding(GlassUi.dp(this, 12), GlassUi.dp(this, 9),
+                GlassUi.dp(this, 12), GlassUi.dp(this, 9));
+
+        termHeader.addView(GlassUi.dot(this, GlassUi.ACCENT_RED, 8));
+        termHeader.addView(spaceSmall());
+        termHeader.addView(GlassUi.dot(this, GlassUi.ACCENT_AMBER, 8));
+        termHeader.addView(spaceSmall());
+        termHeader.addView(GlassUi.dot(this, GlassUi.ACCENT_GREEN, 8));
+        termHeader.addView(space());
+
+        TextView termTitle = new TextView(this);
+        termTitle.setText("root@android · pty");
+        termTitle.setTextColor(GlassUi.TEXT_SECONDARY);
+        termTitle.setTextSize(11);
+        termTitle.setTypeface(Typeface.MONOSPACE);
+        termTitle.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+        termHeader.addView(termTitle);
+
+        terminalSubtitle = new TextView(this);
+        terminalSubtitle.setText("空闲");
+        terminalSubtitle.setTextColor(GlassUi.ACCENT_CYAN);
+        terminalSubtitle.setTextSize(10);
+        termHeader.addView(terminalSubtitle);
+
+        terminalCard.addView(termHeader);
+        terminalCard.addView(GlassUi.divider(this));
 
         scrollView = new ScrollView(this);
+        scrollView.setFillViewport(true);
+
+        HorizontalScrollView termHsv = new HorizontalScrollView(this);
+        termHsv.setHorizontalScrollBarEnabled(false);
+
         termView = new TextView(this);
         termView.setTypeface(Typeface.MONOSPACE);
-        termView.setTextSize(13);
-        termView.setTextColor(Color.WHITE);
-        termView.setBackgroundColor(Color.BLACK);
+        termView.setTextSize(12);
+        termView.setTextColor(GlassUi.TEXT_PRIMARY);
+        termView.setPadding(GlassUi.dp(this, 12), GlassUi.dp(this, 10),
+                GlassUi.dp(this, 12), GlassUi.dp(this, 10));
+        termView.setHorizontallyScrolling(true);
         termView.setMovementMethod(new ScrollingMovementMethod());
-        scrollView.addView(termView);
-        root.addView(scrollView, new LinearLayout.LayoutParams(
+
+        termHsv.addView(termView);
+        scrollView.addView(termHsv);
+        terminalCard.addView(scrollView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        HorizontalScrollView hsv = new HorizontalScrollView(this);
-        LinearLayout keys = new LinearLayout(this);
-        keys.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams terminalLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+        terminalLp.topMargin = GlassUi.dp(this, 10);
+        root.addView(terminalCard, terminalLp);
+
+        // 快捷键胶囊栏
+        HorizontalScrollView keyHsv = new HorizontalScrollView(this);
+        keyHsv.setHorizontalScrollBarEnabled(false);
+        LinearLayout keyRow = new LinearLayout(this);
+        keyRow.setOrientation(LinearLayout.HORIZONTAL);
+        keyRow.setPadding(0, GlassUi.dp(this, 10), 0, GlassUi.dp(this, 4));
 
         String[][] keyDefs = {
-                {"Esc", "\u001b"}, {"Tab", "\t"},
-                {"▲", "\u001b[A"}, {"▼", "\u001b[B"},
-                {"◀", "\u001b[D"}, {"▶", "\u001b[C"},
-                {"Ctrl+C", "\u0003"}
+                {"ESC", "\u001b"}, {"TAB", "\t"},
+                {"↑", "\u001b[A"}, {"↓", "\u001b[B"},
+                {"←", "\u001b[D"}, {"→", "\u001b[C"},
+                {"CTRL+C", "\u0003"}
         };
         for (String[] k : keyDefs) {
-            Button b = new Button(this);
-            b.setText(k[0]);
-            b.setTextSize(12);
-            b.setOnClickListener(v -> {
+            keyRow.addView(GlassUi.chip(this, k[0], false, 0, v -> {
                 if (session != null && session.isAlive()) {
                     session.sendKey(k[1]);
                 }
-            });
-            keys.addView(b);
+            }));
+            keyRow.addView(spaceSmall());
         }
-        hsv.addView(keys);
-        root.addView(hsv);
+        keyHsv.addView(keyRow);
+        root.addView(keyHsv);
 
+        // 底部输入栏
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
+        inputRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        inputLine = new EditText(this);
-        inputLine.setHint("输入编号后回车，如 0");
-        inputLine.setSingleLine(true);
-        inputLine.setTextColor(Color.WHITE);
-        inputLine.setHintTextColor(Color.GRAY);
-        inputLine.setBackgroundColor(Color.rgb(20, 20, 20));
-        inputLine.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+        inputLine = GlassUi.input(this, "输入编号 / 命令后回车，如 0", true);
         inputLine.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        inputLine.setInputType(InputType.TYPE_CLASS_TEXT);
+        inputLine.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
         inputLine.setOnEditorActionListener((v, actionId, event) -> {
             sendInput();
             return true;
         });
         inputRow.addView(inputLine);
 
-        Button send = new Button(this);
-        send.setText("发送");
-        send.setOnClickListener(v -> sendInput());
-        inputRow.addView(send);
+        inputRow.addView(space());
+        inputRow.addView(GlassUi.chip(this, "发送", true, GlassUi.ACCENT_CYAN,
+                v -> sendInput()));
 
         root.addView(inputRow);
-        setContentView(root);
+
+        rootFrame.addView(root, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        setContentView(rootFrame);
+
+        buffer.clear();
+        appendRaw("Glass Launcher 就绪。\n选择脚本或直接点击「启动菜单」。\n\n");
 
         generateDefaultMenu();
+    }
+
+    private View space() {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(GlassUi.dp(this, 8), 1));
+        return v;
+    }
+
+    private View spaceSmall() {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(GlassUi.dp(this, 5), 1));
+        return v;
+    }
+
+    private void openPicker(int reqCode) {
+        Intent i = new Intent(this, FileManagerActivity.class);
+        i.putExtra(FileManagerActivity.EXTRA_START, "/sdcard");
+        startActivityForResult(i, reqCode);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null) return;
+        String path = data.getStringExtra(FileManagerActivity.RESULT_PATH);
+        if (path == null || path.isEmpty()) return;
+        pathInput.setText(path);
+        if (requestCode == REQ_PICK) {
+            startMenu(path);
+        } else {
+            Toast.makeText(this, "已选择脚本路径", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void stopSession() {
+        if (session != null) {
+            session.close();
+            session = null;
+        }
+        setRunningUi(false);
+        appendRaw("\n[已停止]\n");
     }
 
     private void killShProcesses() {
@@ -161,6 +313,7 @@ top.addView(fm);
             session.close();
             session = null;
         }
+        setRunningUi(false);
         appendRaw("\n[正在结束 sh 进程...]\n");
         new Thread(() -> {
             Shell.killShProcesses();
@@ -184,19 +337,9 @@ top.addView(fm);
         session.sendLine(text);
     }
 
-    private void openBrowser() {
-        Intent i = new Intent(this, FileBrowserActivity.class);
-        i.putExtra(FileBrowserActivity.EXTRA_START, "/sdcard");
-        startActivityForResult(i, REQ_PICK);
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_PICK && resultCode == RESULT_OK && data != null) {
-            String path = data.getStringExtra(FileBrowserActivity.RESULT_PATH);
-            if (path != null) startMenu(path);
-        }
+    private void resetDefaultMenu() {
+        generateDefaultMenu();
+        Toast.makeText(this, "已重置 " + MENU_PATH, Toast.LENGTH_SHORT).show();
     }
 
     private void generateDefaultMenu() {
@@ -244,11 +387,11 @@ top.addView(fm);
                 "write-menu").start();
     }
 
-    private void startMenu(String path) {
+    private void startMenu(String rawTarget) {
         if (session != null && session.isAlive()) {
             session.close();
         }
-        final String target = (path == null || path.isEmpty()) ? MENU_PATH : path;
+        String target = (rawTarget == null || rawTarget.isEmpty()) ? MENU_PATH : rawTarget;
 
         new Thread(() -> {
             if (!Shell.existsAsRoot(target)) {
@@ -276,6 +419,7 @@ top.addView(fm);
                 buffer.clear();
                 termView.setText("");
                 appendRaw("启动命令: " + cmd + "\n\n");
+                setRunningUi(true);
                 session = Shell.startInteractive(cmd, new Shell.Sink() {
                     @Override
                     public void onOutput(String text) {
@@ -286,12 +430,35 @@ top.addView(fm);
                     public void onExit(int code) {
                         runOnUiThread(() -> {
                             session = null;
+                            setRunningUi(false);
                             appendRaw("\n[进程结束，返回码: " + code + "]\n");
                         });
                     }
                 });
             });
         }, "start-menu").start();
+    }
+
+    private void setRunningUi(boolean running) {
+        if (statusPill != null) {
+            if (running) {
+                statusPill.setText("● RUNNING");
+                statusPill.setTextColor(GlassUi.ACCENT_CYAN);
+                statusPill.setBackground(GlassUi.rounded(
+                        0x3338BDF8, 0x8838BDF8, GlassUi.dp(this, 1),
+                        GlassUi.dp(this, 14)));
+            } else {
+                statusPill.setText("● READY");
+                statusPill.setTextColor(GlassUi.ACCENT_GREEN);
+                statusPill.setBackground(GlassUi.rounded(
+                        0x2634D399, 0x7734D399, GlassUi.dp(this, 1),
+                        GlassUi.dp(this, 14)));
+            }
+        }
+        if (terminalSubtitle != null) {
+            terminalSubtitle.setText(running ? "运行中" : "空闲");
+            terminalSubtitle.setTextColor(running ? GlassUi.ACCENT_CYAN : GlassUi.TEXT_SECONDARY);
+        }
     }
 
     private void appendRaw(String s) {
