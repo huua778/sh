@@ -809,16 +809,16 @@ public class FileManagerActivity extends Activity {
                 }
             }
             if (size > 1024L * 1024L) {
-                runOnUiThread(() -> {
-                    AlertDialog.Builder b = new AlertDialog.Builder(this);
-                    b.setTitle("文件过大");
-                    b.setMessage("该文件大小约 " + size + " 字节，超过 1MB，不适合直接文本编辑。");
-                    b.setPositiveButton("知道了", null);
-                    GlassUi.showDialog(b);
-                });
-                return;
-            }
-
+    final long finalSize = size;
+    runOnUiThread(() -> {
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        b.setTitle("文件过大");
+        b.setMessage("该文件大小约 " + finalSize + " 字节，超过 1MB，不适合直接文本编辑。");
+        b.setPositiveButton("知道了", null);
+        GlassUi.showDialog(b);
+    });
+    return;
+}
             FileOps.SuResult res = FileOps.runSu("cat " + FileOps.q(path));
             if (res.code != 0) {
                 runOnUiThread(() -> Toast.makeText(this,
