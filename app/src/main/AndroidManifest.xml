@@ -31,6 +31,10 @@
             android:name=".FileBrowserActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".FileManagerActivity"
+            android:exported="false" />
+
         <service
             android:name=".RunService"
             android:exported="false"
