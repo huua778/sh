@@ -20,7 +20,6 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -264,6 +263,16 @@ public class FileManagerActivity extends Activity {
         selBar.addView(spaceSmall());
         selBar.addView(GlassUi.chip(this, "属性", false, 0, v -> showPropertiesSelected()));
         selBar.addView(spaceSmall());
+        selBar.addView(GlassUi.chip(this, "压缩", true, GlassUi.ACCENT_AMBER, v -> {
+            ArrayList<String> sel = requireSelected();
+            if (sel != null) {
+                ArchiveOps.compressSelected(this, sel, currentPath, () -> {
+                    exitSelectionMode(false);
+                    load(currentPath);
+                });
+            }
+        }));
+        selBar.addView(spaceSmall());
         selBar.addView(GlassUi.chip(this, "取消", false, 0, v -> exitSelectionMode(true)));
 
         selHsv.addView(selBar);
@@ -417,7 +426,8 @@ public class FileManagerActivity extends Activity {
                 "剪切 / 移动",
                 "删除",
                 "修改权限 chmod",
-                "属性"
+                "属性",
+                "压缩包：查看 / 解压"
         };
         AlertDialog.Builder b = new AlertDialog.Builder(this);
         b.setTitle(name);
@@ -464,6 +474,9 @@ public class FileManagerActivity extends Activity {
                     showProperties(one);
                     break;
                 }
+                case 9:
+                    ArchiveOps.showArchiveMenu(this, full, () -> load(currentPath));
+                    break;
             }
         });
         GlassUi.showDialog(b);
@@ -809,16 +822,17 @@ public class FileManagerActivity extends Activity {
                 }
             }
             if (size > 1024L * 1024L) {
-    final long finalSize = size;
-    runOnUiThread(() -> {
-        AlertDialog.Builder b = new AlertDialog.Builder(this);
-        b.setTitle("文件过大");
-        b.setMessage("该文件大小约 " + finalSize + " 字节，超过 1MB，不适合直接文本编辑。");
-        b.setPositiveButton("知道了", null);
-        GlassUi.showDialog(b);
-    });
-    return;
-}
+                final long finalSize = size;
+                runOnUiThread(() -> {
+                    AlertDialog.Builder b = new AlertDialog.Builder(this);
+                    b.setTitle("文件过大");
+                    b.setMessage("该文件大小约 " + finalSize + " 字节，超过 1MB，不适合直接文本编辑。");
+                    b.setPositiveButton("知道了", null);
+                    GlassUi.showDialog(b);
+                });
+                return;
+            }
+
             FileOps.SuResult res = FileOps.runSu("cat " + FileOps.q(path));
             if (res.code != 0) {
                 runOnUiThread(() -> Toast.makeText(this,
