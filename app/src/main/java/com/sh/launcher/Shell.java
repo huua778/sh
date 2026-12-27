@@ -5,6 +5,12 @@ import android.content.SharedPreferences;
 import android.util.Base64;
 
 import java.io.*;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CoderResult;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -148,12 +154,13 @@ public final class Shell {
                 ProcessBuilder pb = new ProcessBuilder(cmd);
                 pb.redirectErrorStream(true);
                 Process p = pb.start();
-                try (BufferedReader r = new BufferedReader(
-                        new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = r.readLine()) != null) {
-                        if (sink != null) sink.onLine(line);
-                    }
+                SmartOutputDecoder decoder = new SmartOutputDecoder();
+                InputStream raw = p.getInputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = raw.read(buf)) != -1) {
+                    String text = decoder.decode(buf, n);
+                    if (sink != null && text.length() > 0) sink.onLine(text);
                 }
                 exit = p.waitFor();
             } catch (Exception e) {
@@ -228,7 +235,10 @@ public final class Shell {
         new Thread(() -> {
             int exit = -1;
             try {
-                String env = "export TERM=xterm-256color LINES=40 COLUMNS=80; ";
+                // 不再注入不存在的 zh_CN.UTF-8，避免干扰部分脚本和工具
+                String env = "export TERM=xterm-256color LINES=40 COLUMNS=80; "
+                        + "stty cols 80 rows 40 2>/dev/null; ";
+
                 String runCmd;
                 if (usePty) {
                     String inner = env + cmdStr;
@@ -251,14 +261,13 @@ public final class Shell {
                         new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8));
                 session.alive = true;
 
-                try (InputStreamReader reader = new InputStreamReader(
-                        p.getInputStream(), StandardCharsets.UTF_8)) {
-                    char[] buf = new char[1024];
-                    int n;
-                    while ((n = reader.read(buf)) != -1) {
-                        String chunk = new String(buf, 0, n);
-                        if (sink != null) sink.onOutput(chunk);
-                    }
+                SmartOutputDecoder decoder = new SmartOutputDecoder();
+                InputStream raw = p.getInputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = raw.read(buf)) != -1) {
+                    String chunk = decoder.decode(buf, n);
+                    if (sink != null && chunk.length() > 0) sink.onOutput(chunk);
                 }
                 exit = p.waitFor();
             } catch (Exception e) {
@@ -277,6 +286,61 @@ public final class Shell {
         public Entry(String name, boolean isDir) {
             this.name = name;
             this.isDir = isDir;
+        }
+    }
+
+    static class SmartOutputDecoder {
+        private final ByteArrayOutputStream pending = new ByteArrayOutputStream();
+        private boolean useGb18030 = false;
+
+        String decode(byte[] data, int len) {
+            if (len <= 0) return "";
+            pending.write(data, 0, len);
+            byte[] bytes = pending.toByteArray();
+            pending.reset();
+
+            StringBuilder sb = new StringBuilder();
+            int pos = 0;
+
+            while (pos < bytes.length) {
+                Charset cs = useGb18030
+                        ? Charset.forName("GB18030")
+                        : StandardCharsets.UTF_8;
+
+                CodingErrorAction action = useGb18030
+                        ? CodingErrorAction.REPLACE
+                        : CodingErrorAction.REPORT;
+
+                CharsetDecoder dec = cs.newDecoder()
+                        .onMalformedInput(action)
+                        .onUnmappableCharacter(action);
+
+                ByteBuffer in = ByteBuffer.wrap(bytes, pos, bytes.length - pos);
+                CharBuffer out = CharBuffer.allocate(bytes.length - pos + 16);
+
+                CoderResult cr = dec.decode(in, out, false);
+
+                if (cr.isMalformed() || cr.isUnmappable()) {
+                    if (!useGb18030) {
+                        useGb18030 = true;
+                        sb.setLength(0);
+                        pos = 0;
+                        continue;
+                    }
+                }
+
+                out.flip();
+                sb.append(out);
+
+                int consumed = in.position();
+                if (consumed == 0) break;
+                pos += consumed;
+            }
+
+            if (pos < bytes.length) {
+                pending.write(bytes, pos, bytes.length - pos);
+            }
+            return sb.toString();
         }
     }
 }
