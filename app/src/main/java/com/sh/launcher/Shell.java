@@ -173,13 +173,13 @@ public final class Shell {
 
     private static boolean hasScriptCommand() {
         try {
-            Process p = new ProcessBuilder(suPath, "-c", "command -v script 2>/dev/null")
+            Process p = new ProcessBuilder(suPath, "-c",
+                    "command -v script >/dev/null 2>&1 || " +
+                    "[ -x /data/adb/magisk/busybox ] || " +
+                    "[ -x /data/adb/ksu/bin/busybox ] || " +
+                    "[ -x /data/adb/ap/bin/busybox ]")
                     .redirectErrorStream(true).start();
-            BufferedReader r = new BufferedReader(
-                    new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
-            String line = r.readLine();
-            p.waitFor();
-            return line != null && !line.trim().isEmpty();
+            return p.waitFor() == 0;
         } catch (Exception e) {
             return false;
         }
@@ -235,15 +235,31 @@ public final class Shell {
         new Thread(() -> {
             int exit = -1;
             try {
-                // 不再注入不存在的 zh_CN.UTF-8，避免干扰部分脚本和工具
                 String env = "export TERM=xterm-256color LINES=40 COLUMNS=80; "
                         + "stty cols 80 rows 40 2>/dev/null; ";
 
+                String inner = env + cmdStr;
+                String escaped = inner.replace("'", "'\\''");
+
                 String runCmd;
                 if (usePty) {
-                    String inner = env + cmdStr;
-                    String escaped = inner.replace("'", "'\\''");
-                    runCmd = "script -q -c '" + escaped + "' /dev/null";
+                    // 关键：-f 每次写入立即刷新，避免 script 缓冲到退出才输出
+                    // 同时兼容 Toybox / BusyBox 的 script
+                    runCmd = "if command -v script >/dev/null 2>&1; then "
+                            + "  if script -q -f -c 'true' /dev/null >/dev/null 2>&1; then "
+                            + "    exec script -q -f -c '" + escaped + "' /dev/null; "
+                            + "  else "
+                            + "    exec script -q -c '" + escaped + "' /dev/null; "
+                            + "  fi; "
+                            + "elif [ -x /data/adb/magisk/busybox ]; then "
+                            + "  exec /data/adb/magisk/busybox script -q -f -c '" + escaped + "' /dev/null; "
+                            + "elif [ -x /data/adb/ksu/bin/busybox ]; then "
+                            + "  exec /data/adb/ksu/bin/busybox script -q -f -c '" + escaped + "' /dev/null; "
+                            + "elif [ -x /data/adb/ap/bin/busybox ]; then "
+                            + "  exec /data/adb/ap/bin/busybox script -q -f -c '" + escaped + "' /dev/null; "
+                            + "else "
+                            + "  exec sh -c '" + escaped + "'; "
+                            + "fi";
                 } else {
                     runCmd = env + cmdStr;
                 }
