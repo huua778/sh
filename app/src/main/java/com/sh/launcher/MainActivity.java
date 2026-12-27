@@ -402,16 +402,43 @@ public class MainActivity extends Activity {
                 return;
             }
 
+            final boolean isElf = Shell.isElfAsRoot(target);
+
             int slash = target.lastIndexOf('/');
             String dir = slash > 0 ? target.substring(0, slash) : "/";
             String dirEsc = dir.replace("'", "'\\''");
             String targetEsc = target.replace("'", "'\\''");
 
+            String pathEnv = "/data/adb/magisk:/data/adb/ksu/bin:/data/adb/ap/bin:"
+                    + "/data/adb:/data/adb/bin:/system/bin:/system/xbin:/vendor/bin:/sbin:$PATH";
+
+            String execPart;
+            if (isElf) {
+                execPart = "chmod 755 '" + targetEsc + "' 2>/dev/null; exec '" + targetEsc + "'";
+            } else {
+                execPart = "chmod 755 '" + targetEsc + "' 2>/dev/null; "
+                        + "SHEBANG=$(head -n 1 '" + targetEsc + "' 2>/dev/null); "
+                        + "if echo \"$SHEBANG\" | grep -qi 'bash' && command -v bash >/dev/null 2>&1; then "
+                        + "  exec bash '" + targetEsc + "'; "
+                        + "elif [ -x /data/adb/magisk/busybox ]; then "
+                        + "  exec /data/adb/magisk/busybox sh '" + targetEsc + "'; "
+                        + "elif [ -x /data/adb/ksu/bin/busybox ]; then "
+                        + "  exec /data/adb/ksu/bin/busybox sh '" + targetEsc + "'; "
+                        + "elif [ -x /data/adb/ap/bin/busybox ]; then "
+                        + "  exec /data/adb/ap/bin/busybox sh '" + targetEsc + "'; "
+                        + "elif command -v bash >/dev/null 2>&1; then "
+                        + "  exec bash '" + targetEsc + "'; "
+                        + "elif [ -x /system/bin/sh ]; then "
+                        + "  exec /system/bin/sh '" + targetEsc + "'; "
+                        + "else "
+                        + "  exec sh '" + targetEsc + "'; fi";
+            }
+
             final String cmd = "cd '" + dirEsc + "'"
                     + " && export HOME='" + dirEsc + "'"
                     + " && export PWD='" + dirEsc + "'"
-                    + " && export PATH=\"/system/bin:/system/xbin:/data/adb:/data/adb/bin:/vendor/bin:/sbin:$PATH\""
-                    + " && sh '" + targetEsc + "'";
+                    + " && export PATH=\"" + pathEnv + "\""
+                    + " && " + execPart;
 
             runOnUiThread(() -> {
                 renderHandler.removeCallbacksAndMessages(null);
