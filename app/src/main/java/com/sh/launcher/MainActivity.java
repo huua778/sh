@@ -27,7 +27,6 @@ public class MainActivity extends Activity {
 
     private static final int REQ_PICK = 1001;
     private static final int REQ_MANAGE = 1002;
-    private static final String MENU_PATH = "/sdcard/launcher_menu.sh";
     private static final long RENDER_THROTTLE_MS = 40L;
 
     private TextView termView;
@@ -88,6 +87,7 @@ public class MainActivity extends Activity {
         header.addView(statusPill);
         root.addView(header);
 
+        // 顶部按钮：只保留 选择脚本、文件管理
         HorizontalScrollView toolHsv = new HorizontalScrollView(this);
         toolHsv.setHorizontalScrollBarEnabled(false);
         LinearLayout toolRow = new LinearLayout(this);
@@ -99,21 +99,11 @@ public class MainActivity extends Activity {
         toolRow.addView(space());
         toolRow.addView(GlassUi.chip(this, "文件管理", false, 0,
                 v -> openPicker(REQ_MANAGE)));
-        toolRow.addView(space());
-        toolRow.addView(GlassUi.chip(this, "启动菜单", true, GlassUi.ACCENT_GREEN,
-                v -> startMenu(pathInput.getText().toString().trim())));
-        toolRow.addView(space());
-        toolRow.addView(GlassUi.chip(this, "停止", false, 0, v -> stopSession()));
-        toolRow.addView(space());
-        toolRow.addView(GlassUi.chip(this, "结束SH", true, GlassUi.ACCENT_RED,
-                v -> killShProcesses()));
-        toolRow.addView(space());
-        toolRow.addView(GlassUi.chip(this, "重置菜单", false, 0,
-                v -> resetDefaultMenu()));
 
         toolHsv.addView(toolRow);
         root.addView(toolHsv);
 
+        // 脚本路径玻璃卡
         LinearLayout pathCard = new LinearLayout(this);
         pathCard.setOrientation(LinearLayout.VERTICAL);
         pathCard.setPadding(GlassUi.dp(this, 12), GlassUi.dp(this, 10),
@@ -132,8 +122,7 @@ public class MainActivity extends Activity {
         pathRow.setGravity(Gravity.CENTER_VERTICAL);
         pathRow.setPadding(0, GlassUi.dp(this, 6), 0, 0);
 
-        pathInput = GlassUi.input(this, "/sdcard/launcher_menu.sh", true);
-        pathInput.setText(MENU_PATH);
+        pathInput = GlassUi.input(this, "/sdcard/xxx.sh", true);
         pathInput.setTextSize(12);
         pathInput.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
         pathRow.addView(pathInput);
@@ -148,6 +137,7 @@ public class MainActivity extends Activity {
         pathCardLp.topMargin = GlassUi.dp(this, 8);
         root.addView(pathCard, pathCardLp);
 
+        // 终端玻璃卡片
         LinearLayout terminalCard = new LinearLayout(this);
         terminalCard.setOrientation(LinearLayout.VERTICAL);
         terminalCard.setBackground(GlassUi.terminalCard(this));
@@ -207,6 +197,7 @@ public class MainActivity extends Activity {
         terminalLp.topMargin = GlassUi.dp(this, 10);
         root.addView(terminalCard, terminalLp);
 
+        // 快捷键胶囊栏
         HorizontalScrollView keyHsv = new HorizontalScrollView(this);
         keyHsv.setHorizontalScrollBarEnabled(false);
         LinearLayout keyRow = new LinearLayout(this);
@@ -230,6 +221,7 @@ public class MainActivity extends Activity {
         keyHsv.addView(keyRow);
         root.addView(keyHsv);
 
+        // 底部输入栏
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -257,9 +249,8 @@ public class MainActivity extends Activity {
         setContentView(rootFrame);
 
         buffer.clear();
-        appendRaw("Glass Launcher 就绪。\n选择脚本或直接点击「启动菜单」。\n\n");
+        appendRaw("Glass Launcher 就绪。\n点击「选择脚本」选择并运行脚本，或使用「文件管理」。\n\n");
 
-        generateDefaultMenu();
         handleOpenIntent(getIntent());
     }
 
@@ -328,36 +319,11 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void stopSession() {
-        if (session != null) {
-            session.close();
-            session = null;
-        }
-        setRunningUi(false);
-        appendRaw("\n[已停止]\n");
-    }
-
-    private void killShProcesses() {
-        if (session != null) {
-            session.close();
-            session = null;
-        }
-        setRunningUi(false);
-        appendRaw("\n[正在结束 sh 进程...]\n");
-        new Thread(() -> {
-            Shell.killShProcesses();
-            runOnUiThread(() -> {
-                appendRaw("[已结束 sh 进程]\n");
-                Toast.makeText(MainActivity.this, "已结束 sh 进程", Toast.LENGTH_SHORT).show();
-            });
-        }, "kill-sh").start();
-    }
-
     private void sendInput() {
         String text = inputLine.getText().toString();
         inputLine.setText("");
         if (session == null || !session.isAlive()) {
-            appendRaw("\n[会话未启动或已结束，请重新点「启动菜单」]\n");
+            appendRaw("\n[会话未启动或已结束]\n");
             return;
         }
         if (!session.isUsingPty()) {
@@ -366,68 +332,22 @@ public class MainActivity extends Activity {
         session.sendLine(text);
     }
 
-    private void resetDefaultMenu() {
-        generateDefaultMenu();
-        Toast.makeText(this, "已重置 " + MENU_PATH, Toast.LENGTH_SHORT).show();
-    }
-
-    private void generateDefaultMenu() {
-        String menuScript =
-                "#!/system/bin/sh\n" +
-                "BASE='/sdcard/launcher_scripts'\n" +
-                "mkdir -p \"$BASE\" 2>/dev/null\n" +
-                "GREEN='\\033[32m'; YELLOW='\\033[33m'; RED='\\033[31m'; NC='\\033[0m'\n" +
-                "printf '\\033[2J\\033[H'\n" +
-                "while true; do\n" +
-                "  printf \"${YELLOW}=== 脚本启动器（无白名单）===${NC}\\n\"\n" +
-                "  printf \"脚本目录: $BASE\\n\\n\"\n" +
-                "  files=$(ls -1 \"$BASE\" 2>/dev/null)\n" +
-                "  idx=1\n" +
-                "  if [ -z \"$files\" ]; then\n" +
-                "    printf \"${RED}目录为空，请把 .sh 文件放到 $BASE 下${NC}\\n\"\n" +
-                "  else\n" +
-                "    for f in \"$BASE\"/*; do\n" +
-                "      [ -e \"$f\" ] || continue\n" +
-                "      printf \"${GREEN}[%d] %s${NC}\\n\" \"$idx\" \"$(basename \"$f\")\"\n" +
-                "      idx=$((idx+1))\n" +
-                "    done\n" +
-                "  fi\n" +
-                "  printf \"${RED}[0] 退出${NC}\\n\\n\"\n" +
-                "  printf \"[-] 请选择启动方案: \"\n" +
-                "  read opt\n" +
-                "  [ \"$opt\" = \"0\" ] && exit 0\n" +
-                "  case \"$opt\" in ''|*[!0-9]*) printf \"${RED}无效选择${NC}\\n\"; continue ;; esac\n" +
-                "  target=$(ls -1 \"$BASE\" 2>/dev/null | sed -n \"${opt}p\")\n" +
-                "  if [ -n \"$target\" ] && [ -e \"$BASE/$target\" ]; then\n" +
-                "    printf \"${YELLOW}>>> 执行: $BASE/$target${NC}\\n\\n\"\n" +
-                "    magic=$(head -c 4 \"$BASE/$target\" 2>/dev/null | od -An -tx1 | tr -d ' \\n')\n" +
-                "    if [ \"$magic\" = \"7f454c46\" ]; then\n" +
-                "      chmod 755 \"$BASE/$target\" 2>/dev/null\n" +
-                "      \"$BASE/$target\"\n" +
-                "    else\n" +
-                "      sh \"$BASE/$target\"\n" +
-                "    fi\n" +
-                "    printf \"\\n${GREEN}>>> 执行结束${NC}\\n\\n\"\n" +
-                "  else\n" +
-                "    printf \"${RED}找不到对应文件${NC}\\n\"\n" +
-                "  fi\n" +
-                "done\n";
-        new Thread(() -> Shell.writeFileAsRoot(MENU_PATH, menuScript),
-                "write-menu").start();
-    }
-
     private void startMenu(String rawTarget) {
+        if (rawTarget == null || rawTarget.trim().isEmpty()) {
+            Toast.makeText(this, "未指定脚本路径", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
         if (session != null && session.isAlive()) {
             session.close();
         }
-        String target = (rawTarget == null || rawTarget.isEmpty()) ? MENU_PATH : rawTarget;
+
+        final String target = rawTarget.trim();
 
         new Thread(() -> {
             if (!Shell.existsAsRoot(target)) {
-                runOnUiThread(() -> {
-                    generateDefaultMenu();
-                    Toast.makeText(this, "脚本不存在，已生成默认菜单", Toast.LENGTH_SHORT).show();
-                });
+                runOnUiThread(() -> Toast.makeText(this,
+                        "脚本不存在: " + target, Toast.LENGTH_SHORT).show());
                 return;
             }
 
