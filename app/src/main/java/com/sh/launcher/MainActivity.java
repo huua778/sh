@@ -1,7 +1,6 @@
 package com.sh.launcher;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -21,6 +20,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import java.util.Locale;
 
 public class MainActivity extends Activity {
 
@@ -59,7 +60,6 @@ public class MainActivity extends Activity {
         int pad = GlassUi.dp(this, 14);
         root.setPadding(pad, GlassUi.dp(this, 12), pad, GlassUi.dp(this, 12));
 
-        // 顶部标题栏
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
@@ -88,7 +88,6 @@ public class MainActivity extends Activity {
         header.addView(statusPill);
         root.addView(header);
 
-        // 工具芯片栏
         HorizontalScrollView toolHsv = new HorizontalScrollView(this);
         toolHsv.setHorizontalScrollBarEnabled(false);
         LinearLayout toolRow = new LinearLayout(this);
@@ -115,7 +114,6 @@ public class MainActivity extends Activity {
         toolHsv.addView(toolRow);
         root.addView(toolHsv);
 
-        // 脚本路径玻璃卡
         LinearLayout pathCard = new LinearLayout(this);
         pathCard.setOrientation(LinearLayout.VERTICAL);
         pathCard.setPadding(GlassUi.dp(this, 12), GlassUi.dp(this, 10),
@@ -150,7 +148,6 @@ public class MainActivity extends Activity {
         pathCardLp.topMargin = GlassUi.dp(this, 8);
         root.addView(pathCard, pathCardLp);
 
-        // 终端玻璃卡片
         LinearLayout terminalCard = new LinearLayout(this);
         terminalCard.setOrientation(LinearLayout.VERTICAL);
         terminalCard.setBackground(GlassUi.terminalCard(this));
@@ -210,7 +207,6 @@ public class MainActivity extends Activity {
         terminalLp.topMargin = GlassUi.dp(this, 10);
         root.addView(terminalCard, terminalLp);
 
-        // 快捷键胶囊栏
         HorizontalScrollView keyHsv = new HorizontalScrollView(this);
         keyHsv.setHorizontalScrollBarEnabled(false);
         LinearLayout keyRow = new LinearLayout(this);
@@ -234,7 +230,6 @@ public class MainActivity extends Activity {
         keyHsv.addView(keyRow);
         root.addView(keyHsv);
 
-        // 底部输入栏
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -265,6 +260,40 @@ public class MainActivity extends Activity {
         appendRaw("Glass Launcher 就绪。\n选择脚本或直接点击「启动菜单」。\n\n");
 
         generateDefaultMenu();
+        handleOpenIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleOpenIntent(intent);
+    }
+
+    private void handleOpenIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (!Intent.ACTION_VIEW.equals(action)
+                && !Intent.ACTION_SEND.equals(action)
+                && !"android.intent.action.SEND_MULTIPLE".equals(action)) {
+            return;
+        }
+
+        String path = ExternalFileHelper.resolvePath(this, intent);
+        if (path == null || path.isEmpty()) {
+            Toast.makeText(this, "无法解析外部文件路径", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        pathInput.setText(path);
+        Toast.makeText(this, "已接收: " + FileOps.basename(path), Toast.LENGTH_SHORT).show();
+
+        String lower = path.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".apk")) {
+            ApkInstaller.askInstall(this, path, null);
+        } else if (lower.endsWith(".sh")) {
+            startMenu(path);
+        }
     }
 
     private View space() {
