@@ -26,6 +26,7 @@ import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 public class FileManagerActivity extends Activity {
@@ -161,7 +162,6 @@ public class FileManagerActivity extends Activity {
         root.setPadding(GlassUi.dp(this, 12), GlassUi.dp(this, 12),
                 GlassUi.dp(this, 12), GlassUi.dp(this, 10));
 
-        // 路径卡片
         LinearLayout pathCard = new LinearLayout(this);
         pathCard.setOrientation(LinearLayout.VERTICAL);
         pathCard.setPadding(GlassUi.dp(this, 10), GlassUi.dp(this, 10),
@@ -206,7 +206,6 @@ public class FileManagerActivity extends Activity {
 
         root.addView(pathCard);
 
-        // 操作栏
         HorizontalScrollView actHsv = new HorizontalScrollView(this);
         actHsv.setHorizontalScrollBarEnabled(false);
         LinearLayout actRow = new LinearLayout(this);
@@ -235,7 +234,6 @@ public class FileManagerActivity extends Activity {
         actHsv.addView(actRow);
         root.addView(actHsv);
 
-        // 选择操作栏
         HorizontalScrollView selHsv = new HorizontalScrollView(this);
         selHsv.setHorizontalScrollBarEnabled(false);
         selBar = new LinearLayout(this);
@@ -282,7 +280,6 @@ public class FileManagerActivity extends Activity {
         selLp.bottomMargin = GlassUi.dp(this, 4);
         root.addView(selHsv, selLp);
 
-        // 列表卡片
         LinearLayout listCard = new LinearLayout(this);
         listCard.setOrientation(LinearLayout.VERTICAL);
         listCard.setBackground(GlassUi.terminalCard(this));
@@ -302,6 +299,8 @@ public class FileManagerActivity extends Activity {
                 toggleSelected(full);
             } else if (e.isDir) {
                 load(full);
+            } else if (full.toLowerCase(Locale.ROOT).endsWith(".apk")) {
+                ApkInstaller.askInstall(this, full, () -> load(currentPath));
             } else {
                 showFileMenu(full, e.name);
             }
@@ -427,7 +426,9 @@ public class FileManagerActivity extends Activity {
                 "删除",
                 "修改权限 chmod",
                 "属性",
-                "压缩包：查看 / 解压"
+                "压缩包：查看 / 解压",
+                "安装 APK（Root）",
+                "用系统安装器打开 APK"
         };
         AlertDialog.Builder b = new AlertDialog.Builder(this);
         b.setTitle(name);
@@ -476,6 +477,12 @@ public class FileManagerActivity extends Activity {
                 }
                 case 9:
                     ArchiveOps.showArchiveMenu(this, full, () -> load(currentPath));
+                    break;
+                case 10:
+                    ApkInstaller.installWithRoot(this, full, () -> load(currentPath));
+                    break;
+                case 11:
+                    ApkInstaller.installWithSystem(this, full);
                     break;
             }
         });
