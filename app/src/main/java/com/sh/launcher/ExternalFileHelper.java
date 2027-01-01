@@ -10,7 +10,6 @@ import android.widget.Toast;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.util.Locale;
 
 final class ExternalFileHelper {
 
@@ -27,7 +26,6 @@ final class ExternalFileHelper {
             Object extra = intent.getParcelableExtra(Intent.EXTRA_STREAM);
             if (extra instanceof Uri) uri = (Uri) extra;
         } else if ("android.intent.action.SEND_MULTIPLE".equals(action)) {
-            // 暂只处理第一个
             Object extra = intent.getParcelableExtra(Intent.EXTRA_STREAM);
             if (extra instanceof Uri) uri = (Uri) extra;
         }
@@ -59,11 +57,10 @@ final class ExternalFileHelper {
 
             displayName = sanitizeName(displayName);
 
-            File baseDir = new File(activity.getFilesDir(),
-                    "incoming/" + System.currentTimeMillis());
+            File baseDir = new File(activity.getFilesDir(), "incoming");
             if (!baseDir.exists()) baseDir.mkdirs();
 
-            File dst = new File(baseDir, displayName);
+            File dst = uniqueFile(baseDir, displayName);
 
             in = activity.getContentResolver().openInputStream(uri);
             if (in == null) {
@@ -107,6 +104,22 @@ final class ExternalFileHelper {
             try { if (cursor != null) cursor.close(); } catch (Exception ignored) {}
         }
         return null;
+    }
+
+    private static File uniqueFile(File dir, String name) {
+        File f = new File(dir, name);
+        if (!f.exists()) return f;
+
+        int dot = name.lastIndexOf('.');
+        String prefix = dot > 0 ? name.substring(0, dot) : name;
+        String suffix = dot > 0 ? name.substring(dot) : "";
+
+        int i = 2;
+        while (true) {
+            File candidate = new File(dir, prefix + "_" + i + suffix);
+            if (!candidate.exists()) return candidate;
+            i++;
+        }
     }
 
     private static String sanitizeName(String name) {
