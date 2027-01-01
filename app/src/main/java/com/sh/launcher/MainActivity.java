@@ -21,8 +21,6 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.util.Locale;
-
 public class MainActivity extends Activity {
 
     private static final int REQ_PICK = 1001;
@@ -308,10 +306,10 @@ public class MainActivity extends Activity {
         String path = data.getStringExtra(FileManagerActivity.RESULT_PATH);
         if (path == null || path.isEmpty()) return;
         pathInput.setText(path);
-        if (requestCode == REQ_PICK) {
+
+        boolean shouldRun = data.getBooleanExtra(FileManagerActivity.RESULT_RUN, false);
+        if (shouldRun || requestCode == REQ_PICK) {
             startMenu(path);
-        } else if (requestCode == REQ_EXTERNAL) {
-            Toast.makeText(this, "已定位脚本，未自动执行", Toast.LENGTH_SHORT).show();
         } else {
             Toast.makeText(this, "已选择脚本路径", Toast.LENGTH_SHORT).show();
         }
