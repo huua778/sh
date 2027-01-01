@@ -34,6 +34,7 @@ public class FileManagerActivity extends Activity {
     public static final String EXTRA_START = "start_path";
     public static final String EXTRA_LOCATE = "locate_path";
     public static final String RESULT_PATH = "result_path";
+    public static final String RESULT_RUN = "result_run";
 
     private static final ArrayList<String> CLIP_PATHS = new ArrayList<>();
     private static boolean CLIP_CUT = false;
@@ -550,6 +551,7 @@ public class FileManagerActivity extends Activity {
     private void returnScript(String full) {
         Intent data = new Intent();
         data.putExtra(RESULT_PATH, full);
+        data.putExtra(RESULT_RUN, true);
         setResult(RESULT_OK, data);
         finish();
     }
