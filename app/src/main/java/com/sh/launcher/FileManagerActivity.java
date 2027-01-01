@@ -32,12 +32,14 @@ import java.util.Set;
 public class FileManagerActivity extends Activity {
 
     public static final String EXTRA_START = "start_path";
+    public static final String EXTRA_LOCATE = "locate_path";
     public static final String RESULT_PATH = "result_path";
 
     private static final ArrayList<String> CLIP_PATHS = new ArrayList<>();
     private static boolean CLIP_CUT = false;
 
     private String currentPath = "/sdcard";
+    private String locatePath = null;
     private final List<Shell.Entry> entries = new ArrayList<>();
     private final Set<String> selectedPaths = new HashSet<>();
     private boolean selectionMode = false;
@@ -57,14 +59,16 @@ public class FileManagerActivity extends Activity {
         private final Set<String> selected;
         private final String currentPath;
         private final boolean selectionMode;
+        private final String highlightPath;
 
         RowAdapter(Context ctx, List<Shell.Entry> data, Set<String> selected,
-                   String currentPath, boolean selectionMode) {
+                   String currentPath, boolean selectionMode, String highlightPath) {
             this.ctx = ctx;
             this.data = data;
             this.selected = selected;
             this.currentPath = currentPath;
             this.selectionMode = selectionMode;
+            this.highlightPath = highlightPath;
         }
 
         @Override
@@ -88,9 +92,14 @@ public class FileManagerActivity extends Activity {
             Shell.Entry e = data.get(position);
             String full = FileOps.joinPath(currentPath, e.name);
             boolean isSel = selectionMode && selected.contains(full);
+            boolean isHighlight = !selectionMode && highlightPath != null
+                    && highlightPath.equals(full);
 
             if (isSel) {
                 row.setBackground(GlassUi.rounded(0x3338BDF8, 0x8838BDF8,
+                        GlassUi.dp(ctx, 1), GlassUi.dp(ctx, 12)));
+            } else if (isHighlight) {
+                row.setBackground(GlassUi.rounded(0x3338BDF8, 0xCC38BDF8,
                         GlassUi.dp(ctx, 1), GlassUi.dp(ctx, 12)));
             } else {
                 row.setBackground(GlassUi.rounded(0x0DFFFFFF, 0x1FFFFFFF,
@@ -150,6 +159,8 @@ public class FileManagerActivity extends Activity {
         super.onCreate(savedInstanceState);
         Shell.init(this);
         GlassUi.applyWindowColors(this);
+
+        locatePath = getIntent().getStringExtra(EXTRA_LOCATE);
 
         FrameLayout rootFrame = new FrameLayout(this);
         rootFrame.addView(GlassUi.ambientBackground(this),
@@ -343,7 +354,10 @@ public class FileManagerActivity extends Activity {
         setContentView(rootFrame);
 
         String start = getIntent().getStringExtra(EXTRA_START);
-        if (start == null || start.isEmpty()) start = "/sdcard";
+        if (start == null || start.isEmpty()) {
+            if (locatePath != null) start = FileOps.dirname(locatePath);
+            else start = "/sdcard";
+        }
         load(start);
     }
 
@@ -364,6 +378,11 @@ public class FileManagerActivity extends Activity {
         pathView.setText(path);
         selectionMode = false;
         selectedPaths.clear();
+
+        if (locatePath != null && !FileOps.dirname(locatePath).equals(path)) {
+            locatePath = null;
+        }
+
         statusView.setText("加载中...");
 
         new Thread(() -> {
@@ -372,13 +391,33 @@ public class FileManagerActivity extends Activity {
                 entries.clear();
                 entries.addAll(list);
                 refreshDisplay();
-                statusView.setText("当前: " + currentPath + "  ·  共 " + entries.size() + " 项");
+
+                if (locatePath != null) {
+                    int idx = findIndexByFullPath(locatePath);
+                    if (idx >= 0) {
+                        listView.setSelection(idx);
+                        statusView.setText("已定位: " + locatePath);
+                    } else {
+                        statusView.setText("当前: " + currentPath + "  ·  共 " + entries.size() + " 项");
+                    }
+                } else {
+                    statusView.setText("当前: " + currentPath + "  ·  共 " + entries.size() + " 项");
+                }
             });
         }, "fm-load").start();
     }
 
+    private int findIndexByFullPath(String fullPath) {
+        for (int i = 0; i < entries.size(); i++) {
+            String full = FileOps.joinPath(currentPath, entries.get(i).name);
+            if (full.equals(fullPath)) return i;
+        }
+        return -1;
+    }
+
     private void refreshDisplay() {
-        adapter = new RowAdapter(this, entries, selectedPaths, currentPath, selectionMode);
+        adapter = new RowAdapter(this, entries, selectedPaths, currentPath,
+                selectionMode, locatePath);
         listView.setAdapter(adapter);
         selBar.setVisibility(selectionMode ? View.VISIBLE : View.GONE);
         selStatus.setText("已选 " + selectedPaths.size() + " 项");
