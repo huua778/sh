@@ -27,6 +27,7 @@ public class MainActivity extends Activity {
 
     private static final int REQ_PICK = 1001;
     private static final int REQ_MANAGE = 1002;
+    private static final int REQ_EXTERNAL = 1003;
     private static final long RENDER_THROTTLE_MS = 40L;
 
     private TextView termView;
@@ -68,7 +69,7 @@ public class MainActivity extends Activity {
         titleBox.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
 
         TextView title = new TextView(this);
-        title.setText("GLASS LAUNCHER");
+        title.setText("抖音极速版");
         title.setTextColor(GlassUi.TEXT_PRIMARY);
         title.setTextSize(19);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -87,7 +88,6 @@ public class MainActivity extends Activity {
         header.addView(statusPill);
         root.addView(header);
 
-        // 顶部按钮：只保留 选择脚本、文件管理
         HorizontalScrollView toolHsv = new HorizontalScrollView(this);
         toolHsv.setHorizontalScrollBarEnabled(false);
         LinearLayout toolRow = new LinearLayout(this);
@@ -103,7 +103,6 @@ public class MainActivity extends Activity {
         toolHsv.addView(toolRow);
         root.addView(toolHsv);
 
-        // 脚本路径玻璃卡
         LinearLayout pathCard = new LinearLayout(this);
         pathCard.setOrientation(LinearLayout.VERTICAL);
         pathCard.setPadding(GlassUi.dp(this, 12), GlassUi.dp(this, 10),
@@ -137,7 +136,6 @@ public class MainActivity extends Activity {
         pathCardLp.topMargin = GlassUi.dp(this, 8);
         root.addView(pathCard, pathCardLp);
 
-        // 终端玻璃卡片
         LinearLayout terminalCard = new LinearLayout(this);
         terminalCard.setOrientation(LinearLayout.VERTICAL);
         terminalCard.setBackground(GlassUi.terminalCard(this));
@@ -197,7 +195,6 @@ public class MainActivity extends Activity {
         terminalLp.topMargin = GlassUi.dp(this, 10);
         root.addView(terminalCard, terminalLp);
 
-        // 快捷键胶囊栏
         HorizontalScrollView keyHsv = new HorizontalScrollView(this);
         keyHsv.setHorizontalScrollBarEnabled(false);
         LinearLayout keyRow = new LinearLayout(this);
@@ -221,7 +218,6 @@ public class MainActivity extends Activity {
         keyHsv.addView(keyRow);
         root.addView(keyHsv);
 
-        // 底部输入栏
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -279,12 +275,12 @@ public class MainActivity extends Activity {
         pathInput.setText(path);
         Toast.makeText(this, "已接收: " + FileOps.basename(path), Toast.LENGTH_SHORT).show();
 
-        String lower = path.toLowerCase(Locale.ROOT);
-        if (lower.endsWith(".apk")) {
-            ApkInstaller.askInstall(this, path, null);
-        } else if (lower.endsWith(".sh")) {
-            startMenu(path);
-        }
+        String dir = FileOps.dirname(path);
+
+        Intent i = new Intent(this, FileManagerActivity.class);
+        i.putExtra(FileManagerActivity.EXTRA_START, dir);
+        i.putExtra(FileManagerActivity.EXTRA_LOCATE, path);
+        startActivityForResult(i, REQ_EXTERNAL);
     }
 
     private View space() {
@@ -314,6 +310,8 @@ public class MainActivity extends Activity {
         pathInput.setText(path);
         if (requestCode == REQ_PICK) {
             startMenu(path);
+        } else if (requestCode == REQ_EXTERNAL) {
+            Toast.makeText(this, "已定位脚本，未自动执行", Toast.LENGTH_SHORT).show();
         } else {
             Toast.makeText(this, "已选择脚本路径", Toast.LENGTH_SHORT).show();
         }
