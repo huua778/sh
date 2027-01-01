@@ -250,6 +250,13 @@ public class FileManagerActivity extends Activity {
         selBar.addView(selStatus);
         selBar.addView(space());
 
+        selBar.addView(GlassUi.chip(this, "分享", true, GlassUi.ACCENT_CYAN, v -> {
+            ArrayList<String> sel = requireSelected();
+            if (sel != null) {
+                ShareHelper.shareMultiple(this, sel, null);
+            }
+        }));
+        selBar.addView(spaceSmall());
         selBar.addView(GlassUi.chip(this, "复制", false, 0, v -> clipSelected(false)));
         selBar.addView(spaceSmall());
         selBar.addView(GlassUi.chip(this, "剪切", false, 0, v -> clipSelected(true)));
@@ -419,6 +426,7 @@ public class FileManagerActivity extends Activity {
         final String[] items = {
                 "设为启动脚本并返回",
                 "查看 / 编辑文本",
+                "分享文件",
                 "复制路径",
                 "重命名",
                 "复制",
@@ -441,47 +449,50 @@ public class FileManagerActivity extends Activity {
                     showTextEditor(full);
                     break;
                 case 2:
-                    copyPathToClipboard(full);
+                    ShareHelper.shareSingle(this, full, null);
                     break;
                 case 3:
-                    showRenameDialog(full);
+                    copyPathToClipboard(full);
                     break;
                 case 4:
+                    showRenameDialog(full);
+                    break;
+                case 5:
                     CLIP_PATHS.clear();
                     CLIP_PATHS.add(full);
                     CLIP_CUT = false;
                     refreshDisplay();
                     Toast.makeText(this, "已复制到剪贴板", Toast.LENGTH_SHORT).show();
                     break;
-                case 5:
+                case 6:
                     CLIP_PATHS.clear();
                     CLIP_PATHS.add(full);
                     CLIP_CUT = true;
                     refreshDisplay();
                     Toast.makeText(this, "已剪切，去目标目录点粘贴", Toast.LENGTH_SHORT).show();
                     break;
-                case 6: {
+                case 7: {
                     ArrayList<String> one = new ArrayList<>();
                     one.add(full);
                     confirmDelete(one);
                     break;
                 }
-                case 7:
+                case 8:
                     showChmodDialog(full);
                     break;
-                case 8: {
+                case 9: {
                     ArrayList<String> one = new ArrayList<>();
                     one.add(full);
                     showProperties(one);
                     break;
                 }
-                case 9:
+                case 10:
                     ArchiveOps.showArchiveMenu(this, full, () -> load(currentPath));
                     break;
-                case 10:
+                case 11:
                     ApkInstaller.installWithRoot(this, full, () -> load(currentPath));
                     break;
-                case 11:
+                case 12:
                     ApkInstaller.installWithSystem(this, full);
                     break;
             }
