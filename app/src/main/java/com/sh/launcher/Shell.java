@@ -17,21 +17,21 @@ import java.util.List;
 
 public final class Shell {
 
-    public static final String SU_KEY = "su_path";
-    private static String suPath = "su";
+    public static final String EXEC_KEY = "exec_path";
+    private static String execBinPath = "su";
 
     public static void init(Context ctx) {
         SharedPreferences sp = ctx.getApplicationContext()
-                .getSharedPreferences("launcher_root", Context.MODE_PRIVATE);
-        String v = sp.getString(SU_KEY, "");
+                .getSharedPreferences("launcher_cfg", Context.MODE_PRIVATE);
+        String v = sp.getString(EXEC_KEY, "");
         if (v == null) v = "";
         v = v.trim();
-        suPath = v.isEmpty() ? "su" : v;
+        execBinPath = v.isEmpty() ? "su" : v;
     }
 
-    public static String su() { return suPath; }
+    public static String execBin() { return execBinPath; }
 
-    public static void saveSu(Context ctx, String path) {
+    public static void saveExecBin(Context ctx, String path) {
         String v = path == null ? "" : path.trim();
         if (v.length() > 4096) throw new IllegalArgumentException("路径过长");
         for (int i = 0; i < v.length(); i++) {
@@ -39,11 +39,11 @@ public final class Shell {
             if (c < 0x20 || c == 0x7f) throw new IllegalArgumentException("路径含控制字符");
         }
         if (!v.isEmpty() && (!v.startsWith("/") || v.endsWith("/"))) {
-            throw new IllegalArgumentException("请填 su 的完整绝对路径");
+            throw new IllegalArgumentException("请填完整绝对路径");
         }
-        ctx.getApplicationContext().getSharedPreferences("launcher_root", Context.MODE_PRIVATE)
-                .edit().putString(SU_KEY, v).apply();
-        suPath = v.isEmpty() ? "su" : v;
+        ctx.getApplicationContext().getSharedPreferences("launcher_cfg", Context.MODE_PRIVATE)
+                .edit().putString(EXEC_KEY, v).apply();
+        execBinPath = v.isEmpty() ? "su" : v;
     }
 
     public interface Sink {
@@ -56,9 +56,9 @@ public final class Shell {
         return "'" + s.replace("'", "'\\''") + "'";
     }
 
-    public static boolean existsAsRoot(String path) {
+    public static boolean existsAsSystem(String path) {
         try {
-            Process p = new ProcessBuilder(suPath, "-c",
+            Process p = new ProcessBuilder(execBinPath, "-c",
                     "test -e " + quote(path) + " && echo YES || echo NO")
                     .redirectErrorStream(true).start();
             BufferedReader r = new BufferedReader(
@@ -71,9 +71,9 @@ public final class Shell {
         }
     }
 
-    public static boolean isElfAsRoot(String path) {
+    public static boolean isElfAsSystem(String path) {
         try {
-            Process p = new ProcessBuilder(suPath, "-c", "head -c 4 " + quote(path))
+            Process p = new ProcessBuilder(execBinPath, "-c", "head -c 4 " + quote(path))
                     .redirectErrorStream(false).start();
             byte[] b = new byte[4];
             int n = p.getInputStream().read(b);
@@ -88,7 +88,7 @@ public final class Shell {
     public static List<Entry> listDir(String path) {
         List<Entry> result = new ArrayList<>();
         try {
-            ProcessBuilder pb = new ProcessBuilder(suPath, "-c", "ls -1ap " + quote(path));
+            ProcessBuilder pb = new ProcessBuilder(execBinPath, "-c", "ls -1ap " + quote(path));
             pb.redirectErrorStream(true);
             Process p = pb.start();
             try (BufferedReader r = new BufferedReader(
@@ -111,14 +111,14 @@ public final class Shell {
         return result;
     }
 
-    public static boolean writeFileAsRoot(String path, String content) {
+    public static boolean writeFileAsSystem(String path, String content) {
         try {
             String b64 = Base64.encodeToString(
                     content.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
             String dir = path.substring(0, path.lastIndexOf('/'));
             String cmd = "mkdir -p " + quote(dir) + " && echo " + b64
                     + " | base64 -d > " + quote(path);
-            Process p = new ProcessBuilder(suPath, "-c", cmd)
+            Process p = new ProcessBuilder(execBinPath, "-c", cmd)
                     .redirectErrorStream(true).start();
             return p.waitFor() == 0;
         } catch (Exception e) {
@@ -128,7 +128,7 @@ public final class Shell {
 
     public static int killShProcesses() {
         try {
-            Process p = new ProcessBuilder(suPath, "-c",
+            Process p = new ProcessBuilder(execBinPath, "-c",
                     "pkill -9 -x sh 2>/dev/null; " +
                     "killall -9 sh 2>/dev/null; " +
                     "pkill -9 -f '/system/bin/sh' 2>/dev/null; " +
@@ -141,14 +141,14 @@ public final class Shell {
         }
     }
 
-    public static void runAsRoot(String path, Sink sink) {
+    public static void runAsSystem(String path, Sink sink) {
         new Thread(() -> {
             int exit = -1;
             try {
                 String q = quote(path);
-                String cmdStr = isElfAsRoot(path) ? (q + " 2>&1") : ("sh " + q + " 2>&1");
+                String cmdStr = isElfAsSystem(path) ? (q + " 2>&1") : ("sh " + q + " 2>&1");
                 List<String> cmd = new ArrayList<>();
-                cmd.add(suPath);
+                cmd.add(execBinPath);
                 cmd.add("-c");
                 cmd.add(cmdStr);
                 ProcessBuilder pb = new ProcessBuilder(cmd);
@@ -173,7 +173,7 @@ public final class Shell {
 
     private static boolean hasScriptCommand() {
         try {
-            Process p = new ProcessBuilder(suPath, "-c",
+            Process p = new ProcessBuilder(execBinPath, "-c",
                     "command -v script >/dev/null 2>&1 || " +
                     "[ -x /data/adb/magisk/busybox ] || " +
                     "[ -x /data/adb/ksu/bin/busybox ] || " +
@@ -243,8 +243,6 @@ public final class Shell {
 
                 String runCmd;
                 if (usePty) {
-                    // 关键：-f 每次写入立即刷新，避免 script 缓冲到退出才输出
-                    // 同时兼容 Toybox / BusyBox 的 script
                     runCmd = "if command -v script >/dev/null 2>&1; then "
                             + "  if script -q -f -c 'true' /dev/null >/dev/null 2>&1; then "
                             + "    exec script -q -f -c '" + escaped + "' /dev/null; "
@@ -265,7 +263,7 @@ public final class Shell {
                 }
 
                 List<String> cmd = new ArrayList<>();
-                cmd.add(suPath);
+                cmd.add(execBinPath);
                 cmd.add("-c");
                 cmd.add(runCmd);
 
