@@ -40,6 +40,7 @@ public class MainActivity extends Activity {
 
     private final Handler renderHandler = new Handler(Looper.getMainLooper());
     private boolean renderScheduled = false;
+    private boolean resolvingExternal = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -255,30 +256,40 @@ public class MainActivity extends Activity {
         handleOpenIntent(intent);
     }
 
-    private void handleOpenIntent(Intent intent) {
+    private void handleOpenIntent(final Intent intent) {
         if (intent == null) return;
-        String action = intent.getAction();
+
+        final String action = intent.getAction();
         if (!Intent.ACTION_VIEW.equals(action)
                 && !Intent.ACTION_SEND.equals(action)
                 && !"android.intent.action.SEND_MULTIPLE".equals(action)) {
             return;
         }
 
-        String path = ExternalFileHelper.resolvePath(this, intent);
-        if (path == null || path.isEmpty()) {
-            Toast.makeText(this, "无法解析外部文件路径", Toast.LENGTH_SHORT).show();
-            return;
-        }
+        if (resolvingExternal) return;
+        resolvingExternal = true;
 
-        pathInput.setText(path);
-        Toast.makeText(this, "已接收: " + FileOps.basename(path), Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "正在解析文件路径...", Toast.LENGTH_SHORT).show();
 
-        String dir = FileOps.dirname(path);
+        new Thread(() -> {
+            final String path = ExternalFileHelper.resolvePath(MainActivity.this, intent);
+            runOnUiThread(() -> {
+                resolvingExternal = false;
+                if (path == null || path.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "无法解析外部文件路径", Toast.LENGTH_SHORT).show();
+                    return;
+                }
 
-        Intent i = new Intent(this, FileManagerActivity.class);
-        i.putExtra(FileManagerActivity.EXTRA_START, dir);
-        i.putExtra(FileManagerActivity.EXTRA_LOCATE, path);
-        startActivityForResult(i, REQ_EXTERNAL);
+                pathInput.setText(path);
+                Toast.makeText(MainActivity.this, "已定位: " + path, Toast.LENGTH_SHORT).show();
+
+                String dir = FileOps.dirname(path);
+                Intent i = new Intent(MainActivity.this, FileManagerActivity.class);
+                i.putExtra(FileManagerActivity.EXTRA_START, dir);
+                i.putExtra(FileManagerActivity.EXTRA_LOCATE, path);
+                startActivityForResult(i, REQ_EXTERNAL);
+            });
+        }, "resolve-external").start();
     }
 
     private View space() {
