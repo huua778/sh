@@ -6,6 +6,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
@@ -39,15 +40,28 @@ public class FileManagerActivity extends Activity {
     public static final String RESULT_PATH = "result_path";
     public static final String RESULT_RUN = "result_run";
 
+    private static final String PREF_QUICK = "fm_quick_paths";
     private static final ArrayList<String> CLIP_PATHS = new ArrayList<>();
     private static boolean CLIP_CUT = false;
 
     private Pane leftPane;
     private Pane rightPane;
+    private ArrayList<QuickPath> quickPaths = new ArrayList<>();
+
+    static class QuickPath {
+        String name;
+        String path;
+
+        QuickPath(String name, String path) {
+            this.name = name;
+            this.path = path;
+        }
+    }
 
     class Pane {
         LinearLayout container;
         EditText pathView;
+        LinearLayout quickRow;
         ListView listView;
         TextView statusView;
         HorizontalScrollView selHsv;
@@ -103,10 +117,12 @@ public class FileManagerActivity extends Activity {
                             self.listView.setSelection(idx);
                             self.statusView.setText("已定位: " + self.locatePath);
                         } else {
-                            self.statusView.setText("当前: " + self.currentPath + " · " + self.entries.size() + " 项");
+                            self.statusView.setText("当前: " + self.currentPath
+                                    + " · " + self.entries.size() + " 项");
                         }
                     } else {
-                        self.statusView.setText("当前: " + self.currentPath + " · " + self.entries.size() + " 项");
+                        self.statusView.setText("当前: " + self.currentPath
+                                + " · " + self.entries.size() + " 项");
                     }
                 });
             }, "fm-load").start();
@@ -210,6 +226,8 @@ public class FileManagerActivity extends Activity {
         Shell.init(this);
         GlassUi.applyWindowColors(this);
 
+        loadQuickPaths();
+
         FrameLayout rootFrame = new FrameLayout(this);
         rootFrame.addView(GlassUi.ambientBackground(this),
                 new FrameLayout.LayoutParams(
@@ -266,6 +284,274 @@ public class FileManagerActivity extends Activity {
         }
     }
 
+    private SharedPreferences prefs() {
+        return getSharedPreferences("launcher_cfg", MODE_PRIVATE);
+    }
+
+    private void loadQuickPaths() {
+        String raw = prefs().getString(PREF_QUICK, null);
+        quickPaths.clear();
+
+        if (raw == null) {
+            quickPaths.add(new QuickPath("Sdcard", "/sdcard"));
+            quickPaths.add(new QuickPath("Download", "/sdcard/Download"));
+            quickPaths.add(new QuickPath("adb", "/data/adb"));
+            quickPaths.add(new QuickPath("根目录", "/"));
+            saveQuickPaths();
+            return;
+        }
+
+        if (raw.trim().isEmpty()) return;
+
+        String[] lines = raw.split("\\r?\\n");
+        for (String line : lines) {
+            if (line.trim().isEmpty()) continue;
+            int idx = line.indexOf('|');
+            if (idx >= 0) {
+                String name = line.substring(0, idx).trim();
+                String path = line.substring(idx + 1).trim();
+                if (!path.isEmpty()) {
+                    if (name.isEmpty()) name = autoNameForPath(path);
+                    quickPaths.add(new QuickPath(name, path));
+                }
+            } else {
+                String path = line.trim();
+                if (!path.isEmpty()) {
+                    quickPaths.add(new QuickPath(autoNameForPath(path), path));
+                }
+            }
+        }
+    }
+
+    private void saveQuickPaths() {
+        StringBuilder sb = new StringBuilder();
+        for (QuickPath qp : quickPaths) {
+            String name = qp.name == null ? "" : qp.name.replace("|", "_")
+                    .replace("\n", " ").replace("\r", " ");
+            String path = qp.path == null ? "" : qp.path.replace("\n", " ")
+                    .replace("\r", " ");
+            if (path.trim().isEmpty()) continue;
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(name).append('|').append(path);
+        }
+        prefs().edit().putString(PREF_QUICK, sb.toString()).apply();
+    }
+
+    private String autoNameForPath(String path) {
+        if (path == null) return "";
+        String p = path.trim();
+        if (p.equals("/")) return "根目录";
+        while (p.length() > 1 && p.endsWith("/")) {
+            p = p.substring(0, p.length() - 1);
+        }
+        int idx = p.lastIndexOf('/');
+        String base = idx >= 0 ? p.substring(idx + 1) : p;
+        return base.isEmpty() ? p : base;
+    }
+
+    private void rebuildAllQuickRows() {
+        rebuildQuickRow(leftPane);
+        rebuildQuickRow(rightPane);
+    }
+
+    private void rebuildQuickRow(final Pane pane) {
+        if (pane == null || pane.quickRow == null) return;
+        pane.quickRow.removeAllViews();
+
+        for (int i = 0; i < quickPaths.size(); i++) {
+            final int index = i;
+            final QuickPath qp = quickPaths.get(i);
+            String label = (qp.name == null || qp.name.isEmpty())
+                    ? autoNameForPath(qp.path) : qp.name;
+
+            TextView chip = smallChip(label, false, 0, v -> pane.load(qp.path));
+            chip.setOnLongClickListener(v -> {
+                showQuickPathItemMenu(index);
+                return true;
+            });
+            pane.quickRow.addView(chip);
+            addSpacer(pane.quickRow, 4);
+        }
+
+        TextView addChip = smallChip("＋", true, GlassUi.ACCENT_CYAN,
+                v -> showQuickPathManager(pane));
+        pane.quickRow.addView(addChip);
+    }
+
+    private void showQuickPathManager(final Pane pane) {
+        final ArrayList<String> labels = new ArrayList<>();
+        for (int i = 0; i < quickPaths.size(); i++) {
+            QuickPath qp = quickPaths.get(i);
+            labels.add((i + 1) + ". " + qp.name + "  →  " + qp.path);
+        }
+        labels.add("＋ 添加快捷路径");
+        labels.add("恢复默认快捷路径");
+
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        b.setTitle("快捷路径管理");
+        b.setItems(labels.toArray(new String[0]), (dialog, which) -> {
+            if (which < quickPaths.size()) {
+                showQuickPathItemMenu(which);
+            } else if (which == quickPaths.size()) {
+                showQuickPathEditDialog(-1, pane);
+            } else {
+                confirmRestoreDefaultQuickPaths();
+            }
+        });
+        b.setNegativeButton("关闭", null);
+        GlassUi.showDialog(b);
+    }
+
+    private void showQuickPathItemMenu(final int index) {
+        if (index < 0 || index >= quickPaths.size()) return;
+        final QuickPath qp = quickPaths.get(index);
+
+        final String[] items = {
+                "立即跳转到此路径",
+                "编辑",
+                "删除",
+                "上移",
+                "下移"
+        };
+
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        b.setTitle(qp.name + " → " + qp.path);
+        b.setItems(items, (dialog, which) -> {
+            switch (which) {
+                case 0:
+                    if (leftPane != null) leftPane.load(qp.path);
+                    break;
+                case 1:
+                    showQuickPathEditDialog(index, leftPane);
+                    break;
+                case 2:
+                    quickPaths.remove(index);
+                    saveQuickPaths();
+                    rebuildAllQuickRows();
+                    Toast.makeText(this, "已删除快捷路径", Toast.LENGTH_SHORT).show();
+                    break;
+                case 3:
+                    if (index > 0) {
+                        QuickPath tmp = quickPaths.get(index - 1);
+                        quickPaths.set(index - 1, qp);
+                        quickPaths.set(index, tmp);
+                        saveQuickPaths();
+                        rebuildAllQuickRows();
+                    }
+                    break;
+                case 4:
+                    if (index < quickPaths.size() - 1) {
+                        QuickPath tmp = quickPaths.get(index + 1);
+                        quickPaths.set(index + 1, qp);
+                        quickPaths.set(index, tmp);
+                        saveQuickPaths();
+                        rebuildAllQuickRows();
+                    }
+                    break;
+            }
+        });
+        b.setNegativeButton("取消", null);
+        GlassUi.showDialog(b);
+    }
+
+    private void showQuickPathEditDialog(final int editIndex, final Pane contextPane) {
+        final boolean isEdit = editIndex >= 0 && editIndex < quickPaths.size();
+
+        final EditText nameInput = GlassUi.input(this, "显示名称（可选）", false);
+        final EditText pathInput = GlassUi.input(this, "绝对路径，如 /sdcard/Download", true);
+
+        if (isEdit) {
+            QuickPath qp = quickPaths.get(editIndex);
+            nameInput.setText(qp.name);
+            pathInput.setText(qp.path);
+        } else if (contextPane != null) {
+            pathInput.setText(contextPane.currentPath);
+        }
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), dp(8));
+
+        TextView nameLabel = new TextView(this);
+        nameLabel.setText("名称");
+        nameLabel.setTextColor(GlassUi.TEXT_SECONDARY);
+        nameLabel.setTextSize(11);
+        box.addView(nameLabel);
+        box.addView(nameInput, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        addVerticalSpace(box, 10);
+
+        TextView pathLabel = new TextView(this);
+        pathLabel.setText("路径");
+        pathLabel.setTextColor(GlassUi.TEXT_SECONDARY);
+        pathLabel.setTextSize(11);
+        box.addView(pathLabel);
+        box.addView(pathInput, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        b.setTitle(isEdit ? "编辑快捷路径" : "添加快捷路径");
+        b.setView(box);
+        b.setPositiveButton("保存", (d, w) -> {
+            String path = pathInput.getText().toString().trim();
+            String name = nameInput.getText().toString().trim();
+
+            if (path.isEmpty()) {
+                Toast.makeText(this, "路径不能为空", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (!path.startsWith("/")) path = "/" + path;
+            if (path.length() > 1 && path.endsWith("/")) {
+                path = path.substring(0, path.length() - 1);
+            }
+            if (name.isEmpty()) name = autoNameForPath(path);
+            if (name.contains("|") || name.contains("\n")) {
+                Toast.makeText(this, "名称不能包含 | 或换行", Toast.LENGTH_SHORT).show();
+                return;
+            }
+
+            if (isEdit) {
+                QuickPath qp = quickPaths.get(editIndex);
+                qp.name = name;
+                qp.path = path;
+            } else {
+                quickPaths.add(new QuickPath(name, path));
+            }
+            saveQuickPaths();
+            rebuildAllQuickRows();
+            Toast.makeText(this, "快捷路径已保存", Toast.LENGTH_SHORT).show();
+        });
+        if (isEdit) {
+            b.setNeutralButton("删除", (d, w) -> {
+                quickPaths.remove(editIndex);
+                saveQuickPaths();
+                rebuildAllQuickRows();
+                Toast.makeText(this, "已删除快捷路径", Toast.LENGTH_SHORT).show();
+            });
+        }
+        b.setNegativeButton("取消", null);
+        GlassUi.showDialog(b);
+    }
+
+    private void confirmRestoreDefaultQuickPaths() {
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        b.setTitle("恢复默认快捷路径");
+        b.setMessage("将把快捷路径恢复为：\n\nSdcard → /sdcard\nDownload → /sdcard/Download\nadb → /data/adb\n根目录 → /\n\n确定继续？");
+        b.setPositiveButton("恢复", (d, w) -> {
+            quickPaths.clear();
+            quickPaths.add(new QuickPath("Sdcard", "/sdcard"));
+            quickPaths.add(new QuickPath("Download", "/sdcard/Download"));
+            quickPaths.add(new QuickPath("adb", "/data/adb"));
+            quickPaths.add(new QuickPath("根目录", "/"));
+            saveQuickPaths();
+            rebuildAllQuickRows();
+            Toast.makeText(this, "已恢复默认快捷路径", Toast.LENGTH_SHORT).show();
+        });
+        b.setNegativeButton("取消", null);
+        GlassUi.showDialog(b);
+    }
+
     private void initPane(final Pane pane) {
         pane.container = new LinearLayout(this);
         pane.container.setOrientation(LinearLayout.VERTICAL);
@@ -277,11 +563,11 @@ public class FileManagerActivity extends Activity {
         pathRow.setGravity(Gravity.CENTER_VERTICAL);
 
         pathRow.addView(smallChip("↑", false, 0, v -> pane.goUp()));
-        addSpacer(pathRow, 4);
+        addSpacer(pathRow, 3);
 
         pane.pathView = GlassUi.input(this, "/sdcard", true);
         pane.pathView.setTextSize(10);
-        pane.pathView.setPadding(dp(6), dp(4), dp(6), dp(4));
+        pane.pathView.setPadding(dp(5), dp(4), dp(5), dp(4));
         pane.pathView.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
         pane.pathView.setImeOptions(EditorInfo.IME_ACTION_GO);
         pane.pathView.setOnEditorActionListener((v, actionId, event) -> {
@@ -290,26 +576,24 @@ public class FileManagerActivity extends Activity {
         });
         pathRow.addView(pane.pathView);
 
-        addSpacer(pathRow, 4);
+        addSpacer(pathRow, 3);
         pathRow.addView(smallChip("跳", true, GlassUi.ACCENT_CYAN, v -> pane.jumpFromInput()));
+        addSpacer(pathRow, 3);
+        pathRow.addView(smallChip("⋮", false, 0, v -> showPaneActions(pane)));
+
         pane.container.addView(pathRow);
 
         HorizontalScrollView quickHsv = new HorizontalScrollView(this);
         quickHsv.setHorizontalScrollBarEnabled(false);
-        LinearLayout quickRow = new LinearLayout(this);
-        quickRow.setOrientation(LinearLayout.HORIZONTAL);
-        quickRow.setPadding(0, dp(4), 0, dp(2));
 
-        addQuickChip(quickRow, "/", false, 0, v -> pane.load("/"));
-        addQuickChip(quickRow, "/sdcard", false, 0, v -> pane.load("/sdcard"));
-        addQuickChip(quickRow, "/data/adb", false, 0, v -> pane.load("/data/adb"));
-        addQuickChip(quickRow, "Download", false, 0, v -> pane.load("/sdcard/Download"));
-        addQuickChip(quickRow, "刷新", false, 0, v -> pane.load(pane.currentPath));
-        addQuickChip(quickRow, "新建", true, GlassUi.ACCENT_GREEN, v -> showNewDialog(pane));
-        addQuickChip(quickRow, "粘贴", true, GlassUi.ACCENT_AMBER, v -> pasteToPane(pane));
+        pane.quickRow = new LinearLayout(this);
+        pane.quickRow.setOrientation(LinearLayout.HORIZONTAL);
+        pane.quickRow.setPadding(0, dp(4), 0, dp(2));
 
-        quickHsv.addView(quickRow);
+        quickHsv.addView(pane.quickRow);
         pane.container.addView(quickHsv);
+
+        rebuildQuickRow(pane);
 
         pane.listView = new ListView(this);
         pane.listView.setDivider(new ColorDrawable(Color.TRANSPARENT));
@@ -418,6 +702,43 @@ public class FileManagerActivity extends Activity {
         pane.container.addView(pane.statusView);
     }
 
+    private void showPaneActions(final Pane pane) {
+        final String[] items = {
+                "刷新当前栏",
+                "新建文件夹",
+                "新建空文件",
+                "粘贴到当前栏",
+                "管理快捷路径",
+                "恢复默认快捷路径"
+        };
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        b.setTitle("当前栏操作");
+        b.setItems(items, (dialog, which) -> {
+            switch (which) {
+                case 0:
+                    pane.load(pane.currentPath);
+                    break;
+                case 1:
+                    showCreateDialog(pane, true);
+                    break;
+                case 2:
+                    showCreateDialog(pane, false);
+                    break;
+                case 3:
+                    pasteToPane(pane);
+                    break;
+                case 4:
+                    showQuickPathManager(pane);
+                    break;
+                case 5:
+                    confirmRestoreDefaultQuickPaths();
+                    break;
+            }
+        });
+        b.setNegativeButton("取消", null);
+        GlassUi.showDialog(b);
+    }
+
     private void refreshPane(final Pane pane) {
         if (pane.adapter != null) pane.adapter.notifyDataSetChanged();
         if (pane.selHsv != null) {
@@ -457,10 +778,16 @@ public class FileManagerActivity extends Activity {
         row.addView(v);
     }
 
+    private void addVerticalSpace(LinearLayout col, int heightDp) {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(1, dp(heightDp)));
+        col.addView(v);
+    }
+
     private TextView smallChip(String text, boolean accent, int color, View.OnClickListener l) {
         TextView tv = GlassUi.chip(this, text, accent, color, l);
         tv.setTextSize(10);
-        tv.setPadding(dp(6), dp(3), dp(6), dp(3));
+        tv.setPadding(dp(5), dp(3), dp(5), dp(3));
         return tv;
     }
 
@@ -491,7 +818,7 @@ public class FileManagerActivity extends Activity {
                 "修改权限 chmod",
                 "属性",
                 "压缩包：查看 / 解压",
-                "安装 APK（Root）",
+                "安装 APK（静默）",
                 "用系统安装器打开 APK"
         };
 
@@ -518,13 +845,13 @@ public class FileManagerActivity extends Activity {
                     CLIP_PATHS.clear();
                     CLIP_PATHS.add(full);
                     CLIP_CUT = false;
-                    Toast.makeText(this, "已复制，可到另一栏粘贴", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "已复制，可用另一栏 ⋮ → 粘贴", Toast.LENGTH_SHORT).show();
                     break;
                 case 6:
                     CLIP_PATHS.clear();
                     CLIP_PATHS.add(full);
                     CLIP_CUT = true;
-                    Toast.makeText(this, "已剪切，可到另一栏粘贴", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "已剪切，可用另一栏 ⋮ → 粘贴", Toast.LENGTH_SHORT).show();
                     break;
                 case 7:
                     copyMoveToOther(pane, singleList(full), false);
@@ -545,7 +872,7 @@ public class FileManagerActivity extends Activity {
                     ArchiveOps.showArchiveMenu(this, full, () -> reloadBoth());
                     break;
                 case 13:
-                    ApkInstaller.installWithRoot(this, full, () -> pane.load(pane.currentPath));
+                    ApkInstaller.installSilent(this, full, () -> pane.load(pane.currentPath));
                     break;
                 case 14:
                     ApkInstaller.installWithSystem(this, full);
@@ -612,7 +939,7 @@ public class FileManagerActivity extends Activity {
                     invalid.add(src + " (同一目录)");
                     continue;
                 }
-                if (!Shell.existsAsRoot(src)) {
+                if (!Shell.existsAsSystem(src)) {
                     invalid.add(src + " (不存在)");
                     continue;
                 }
@@ -620,7 +947,7 @@ public class FileManagerActivity extends Activity {
                     invalid.add(src + " (不能到自身或子目录)");
                     continue;
                 }
-                if (Shell.existsAsRoot(dst)) conflicts.add(dst);
+                if (Shell.existsAsSystem(dst)) conflicts.add(dst);
                 tasks.add(new String[]{src, dst});
             }
 
@@ -649,7 +976,7 @@ public class FileManagerActivity extends Activity {
 
     private void pasteToPane(final Pane dest) {
         if (CLIP_PATHS.isEmpty()) {
-            Toast.makeText(this, "剪贴板为空", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "剪贴板为空，请先复制或剪切文件", Toast.LENGTH_SHORT).show();
             return;
         }
         final ArrayList<String> srcs = new ArrayList<>(CLIP_PATHS);
@@ -673,11 +1000,11 @@ public class FileManagerActivity extends Activity {
                     invalid.add(src + " (不能粘贴到自身或子目录)");
                     continue;
                 }
-                if (!Shell.existsAsRoot(src)) {
+                if (!Shell.existsAsSystem(src)) {
                     invalid.add(src + " (源文件不存在)");
                     continue;
                 }
-                if (Shell.existsAsRoot(dst)) conflicts.add(dst);
+                if (Shell.existsAsSystem(dst)) conflicts.add(dst);
                 tasks.add(new String[]{src, dst});
             }
 
@@ -713,12 +1040,12 @@ public class FileManagerActivity extends Activity {
             for (String[] t : tasks) {
                 String src = t[0];
                 String dst = t[1];
-                if (overwrite) FileOps.runSu("rm -rf " + FileOps.q(dst));
-                FileOps.SuResult r;
+                if (overwrite) FileOps.runCmd("rm -rf " + FileOps.q(dst));
+                FileOps.CmdResult r;
                 if (moveOrCut) {
-                    r = FileOps.runSu("mv -f " + FileOps.q(src) + " " + FileOps.q(dst));
+                    r = FileOps.runCmd("mv -f " + FileOps.q(src) + " " + FileOps.q(dst));
                 } else {
-                    r = FileOps.runSu("cp -a " + FileOps.q(src) + " " + FileOps.q(dst)
+                    r = FileOps.runCmd("cp -a " + FileOps.q(src) + " " + FileOps.q(dst)
                             + " 2>/dev/null || cp -rf " + FileOps.q(src) + " " + FileOps.q(dst));
                 }
                 if (r.code == 0) ok++;
@@ -751,7 +1078,7 @@ public class FileManagerActivity extends Activity {
         b.setTitle("删除确认");
         b.setMessage(sb.toString());
         b.setPositiveButton("删除", (d, w) -> new Thread(() -> {
-            for (String p : paths) FileOps.runSu("rm -rf " + FileOps.q(p));
+            for (String p : paths) FileOps.runCmd("rm -rf " + FileOps.q(p));
             runOnUiThread(() -> {
                 Toast.makeText(this, "已删除 " + paths.size() + " 项", Toast.LENGTH_SHORT).show();
                 reloadBoth();
@@ -783,10 +1110,10 @@ public class FileManagerActivity extends Activity {
             final String dst = FileOps.joinPath(parent, newName);
 
             new Thread(() -> {
-                if (Shell.existsAsRoot(dst)) {
+                if (Shell.existsAsSystem(dst)) {
                     runOnUiThread(() -> confirmOverwriteRename(full, dst));
                 } else {
-                    FileOps.SuResult r = FileOps.runSu(
+                    FileOps.CmdResult r = FileOps.runCmd(
                             "mv -f " + FileOps.q(full) + " " + FileOps.q(dst));
                     runOnUiThread(() -> {
                         if (r.code != 0) {
@@ -806,8 +1133,8 @@ public class FileManagerActivity extends Activity {
         b.setTitle("目标已存在");
         b.setMessage(dst + "\n\n是否覆盖？");
         b.setPositiveButton("覆盖", (d, w) -> new Thread(() -> {
-            FileOps.runSu("rm -rf " + FileOps.q(dst));
-            FileOps.SuResult r = FileOps.runSu(
+            FileOps.runCmd("rm -rf " + FileOps.q(dst));
+            FileOps.CmdResult r = FileOps.runCmd(
                     "mv -f " + FileOps.q(src) + " " + FileOps.q(dst));
             runOnUiThread(() -> {
                 if (r.code != 0) {
@@ -817,17 +1144,6 @@ public class FileManagerActivity extends Activity {
             });
         }, "fm-rename-over").start());
         b.setNegativeButton("取消", null);
-        GlassUi.showDialog(b);
-    }
-
-    private void showNewDialog(final Pane pane) {
-        String[] items = {"新建文件夹", "新建空文件"};
-        AlertDialog.Builder b = new AlertDialog.Builder(this);
-        b.setTitle("新建");
-        b.setItems(items, (dialog, which) -> {
-            if (which == 0) showCreateDialog(pane, true);
-            else showCreateDialog(pane, false);
-        });
         GlassUi.showDialog(b);
     }
 
@@ -846,9 +1162,9 @@ public class FileManagerActivity extends Activity {
             }
             final String full = FileOps.joinPath(pane.currentPath, name);
             new Thread(() -> {
-                FileOps.SuResult r;
-                if (isDir) r = FileOps.runSu("mkdir -p " + FileOps.q(full));
-                else r = FileOps.runSu("echo -n '' > " + FileOps.q(full));
+                FileOps.CmdResult r;
+                if (isDir) r = FileOps.runCmd("mkdir -p " + FileOps.q(full));
+                else r = FileOps.runCmd("echo -n '' > " + FileOps.q(full));
                 runOnUiThread(() -> {
                     Toast.makeText(this, r.code == 0 ? "已创建" : "创建失败",
                             Toast.LENGTH_SHORT).show();
@@ -875,7 +1191,7 @@ public class FileManagerActivity extends Activity {
                 return;
             }
             new Thread(() -> {
-                FileOps.SuResult r = FileOps.runSu(
+                FileOps.CmdResult r = FileOps.runCmd(
                         "chmod " + mode + " " + FileOps.q(full));
                 runOnUiThread(() -> {
                     Toast.makeText(this, r.code == 0 ? "权限已修改" : "修改失败",
@@ -895,9 +1211,9 @@ public class FileManagerActivity extends Activity {
             for (int i = 0; i < limit; i++) {
                 String p = paths.get(i);
                 sb.append("路径: ").append(p).append("\n");
-                FileOps.SuResult ls = FileOps.runSu("ls -ld " + FileOps.q(p) + " 2>&1");
+                FileOps.CmdResult ls = FileOps.runCmd("ls -ld " + FileOps.q(p) + " 2>&1");
                 sb.append(ls.text().trim()).append("\n");
-                FileOps.SuResult stat = FileOps.runSu("stat " + FileOps.q(p) + " 2>/dev/null");
+                FileOps.CmdResult stat = FileOps.runCmd("stat " + FileOps.q(p) + " 2>/dev/null");
                 if (stat.code == 0 && stat.text().trim().length() > 0) {
                     sb.append(stat.text().trim()).append("\n");
                 }
@@ -921,7 +1237,7 @@ public class FileManagerActivity extends Activity {
         Toast.makeText(this, "读取中...", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             long size = -1;
-            FileOps.SuResult stat = FileOps.runSu("stat -c %s " + FileOps.q(path) + " 2>/dev/null");
+            FileOps.CmdResult stat = FileOps.runCmd("stat -c %s " + FileOps.q(path) + " 2>/dev/null");
             if (stat.code == 0) {
                 try {
                     size = Long.parseLong(stat.text().trim());
@@ -940,7 +1256,7 @@ public class FileManagerActivity extends Activity {
                 return;
             }
 
-            FileOps.SuResult res = FileOps.runSu("cat " + FileOps.q(path));
+            FileOps.CmdResult res = FileOps.runCmd("cat " + FileOps.q(path));
             if (res.code != 0) {
                 runOnUiThread(() -> Toast.makeText(this,
                         "读取失败: " + res.text().trim(), Toast.LENGTH_LONG).show());
