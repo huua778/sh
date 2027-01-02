@@ -6,7 +6,7 @@ import java.util.List;
 
 final class FileOps {
 
-    static class SuResult {
+    static class CmdResult {
         int code;
         byte[] data;
 
@@ -52,10 +52,10 @@ final class FileOps {
         return destDir.equals(src) || d.startsWith(s);
     }
 
-    static SuResult runSu(String cmd) {
-        SuResult r = new SuResult();
+    static CmdResult runCmd(String cmd) {
+        CmdResult r = new CmdResult();
         try {
-            Process p = new ProcessBuilder(Shell.su(), "-c", cmd)
+            Process p = new ProcessBuilder(Shell.execBin(), "-c", cmd)
                     .redirectErrorStream(true)
                     .start();
 
@@ -86,7 +86,7 @@ final class FileOps {
         String b64 = android.util.Base64.encodeToString(
                 content.getBytes(StandardCharsets.UTF_8),
                 android.util.Base64.NO_WRAP);
-        SuResult r = runSu("echo " + b64 + " | base64 -d > " + q(path));
+        CmdResult r = runCmd("echo " + b64 + " | base64 -d > " + q(path));
         return r.code == 0;
     }
 
