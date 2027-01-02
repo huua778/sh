@@ -8,7 +8,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
-import android.text.method.ScrollingMovementMethod;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -172,20 +171,26 @@ public class MainActivity extends Activity {
         scrollView = new ScrollView(this);
         scrollView.setFillViewport(true);
 
-        HorizontalScrollView termHsv = new HorizontalScrollView(this);
-        termHsv.setHorizontalScrollBarEnabled(false);
-
         termView = new TextView(this);
         termView.setTypeface(Typeface.MONOSPACE);
         termView.setTextSize(12);
         termView.setTextColor(GlassUi.TEXT_PRIMARY);
         termView.setPadding(GlassUi.dp(this, 12), GlassUi.dp(this, 10),
                 GlassUi.dp(this, 12), GlassUi.dp(this, 10));
-        termView.setHorizontallyScrolling(true);
-        termView.setMovementMethod(new ScrollingMovementMethod());
+        termView.setHorizontallyScrolling(false);
+        termView.setSingleLine(false);
+        termView.setEllipsize(null);
 
-        termHsv.addView(termView);
-        scrollView.addView(termHsv);
+        termView.addOnLayoutChangeListener((v, left, top, right, bottom,
+                                            oldLeft, oldTop, oldRight, oldBottom) -> {
+            if ((right - left) != (oldRight - oldLeft)) {
+                computeAndApplyCols();
+            }
+        });
+
+        scrollView.addView(termView, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         terminalCard.addView(scrollView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -243,10 +248,39 @@ public class MainActivity extends Activity {
 
         setContentView(rootFrame);
 
+        termView.post(this::computeAndApplyCols);
+
         buffer.clear();
         appendRaw("Local Launcher 就绪。\n点击「选择脚本」选择并运行脚本，或使用「文件管理」。\n\n");
 
         handleOpenIntent(getIntent());
+    }
+
+    private void computeAndApplyCols() {
+        if (termView == null) return;
+
+        int w = termView.getWidth()
+                - termView.getPaddingLeft()
+                - termView.getPaddingRight();
+
+        if (w <= 0) {
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            w = screenW
+                    - GlassUi.dp(this, 14) * 2
+                    - GlassUi.dp(this, 12) * 2
+                    - GlassUi.dp(this, 6) * 2;
+        }
+        if (w <= 0) w = GlassUi.dp(this, 280);
+
+        float cw = termView.getPaint().measureText("0");
+        if (cw <= 0.1f) cw = termView.getTextSize() * 0.6f;
+
+        int cols = (int) Math.floor(w / cw);
+        if (cols < 20) cols = 20;
+        if (cols > 160) cols = 160;
+
+        buffer.setCols(cols);
+        Shell.setTerminalSize(cols, 40);
     }
 
     @Override
@@ -397,6 +431,7 @@ public class MainActivity extends Activity {
                     + " && " + execPart;
 
             runOnUiThread(() -> {
+                computeAndApplyCols();
                 renderHandler.removeCallbacksAndMessages(null);
                 renderScheduled = false;
                 buffer.clear();
