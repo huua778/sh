@@ -51,7 +51,7 @@ public class RunService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (!Shell.existsAsRoot(path)) {
+        if (!Shell.existsAsSystem(path)) {
             broadcastLine("文件不存在或不可读: " + path);
             broadcastExit(-1);
             stopSelf();
@@ -59,7 +59,7 @@ public class RunService extends Service {
         }
 
         running.set(true);
-        Shell.runAsRoot(path, new Shell.Sink() {
+        Shell.runAsSystem(path, new Shell.Sink() {
             @Override
             public void onLine(String line) {
                 broadcastLine(line);
