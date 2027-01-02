@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Process;
 import android.provider.Settings;
 import android.widget.Toast;
 
@@ -21,18 +22,18 @@ final class ApkInstaller {
         b.setTitle("安装 APK");
         b.setMessage(FileOps.basename(path) + "\n\n请选择安装方式：");
         b.setItems(new String[]{
-                "Root 静默安装 (pm install)",
+                "静默安装 (pm install)",
                 "系统安装器打开"
         }, (dialog, which) -> {
-            if (which == 0) installWithRoot(activity, path, onDone);
+            if (which == 0) installSilent(activity, path, onDone);
             else installWithSystem(activity, path);
         });
         b.setNegativeButton("取消", null);
         GlassUi.showDialog(b);
     }
 
-    static void installWithRoot(final Activity activity, final String path, final Runnable onDone) {
-        Toast.makeText(activity, "正在 Root 安装 APK...", Toast.LENGTH_SHORT).show();
+    static void installSilent(final Activity activity, final String path, final Runnable onDone) {
+        Toast.makeText(activity, "正在静默安装 APK...", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             String q = FileOps.q(path);
             String tmp = "/data/local/tmp/.glass_install.apk";
@@ -41,7 +42,7 @@ final class ApkInstaller {
                     + " && (pm install -r -d --user 0 " + tmp
                     + " 2>&1 || cmd package install -r -d " + tmp + " 2>&1)"
                     + "; RC=$?; rm -f " + tmp + "; exit $RC";
-            FileOps.SuResult res = FileOps.runSu(cmd);
+            FileOps.CmdResult res = FileOps.runCmd(cmd);
             final String out = res.text().trim();
             final boolean ok = res.code == 0 || out.contains("Success");
 
@@ -53,7 +54,7 @@ final class ApkInstaller {
                 GlassUi.showDialog(b);
                 if (ok && onDone != null) onDone.run();
             });
-        }, "apk-root-install").start();
+        }, "apk-silent-install").start();
     }
 
     static void installWithSystem(final Activity activity, final String path) {
@@ -76,12 +77,12 @@ final class ApkInstaller {
             safeName = safeName.replace('/', '_').replace('\\', '_');
 
             final File shared = new File(shareDir, safeName);
-            int uid = android.os.Process.myUid();
+            int uid = Process.myUid();
             String cmd = "mkdir -p " + FileOps.q(shareDir.getAbsolutePath())
                     + " && cp " + FileOps.q(path) + " " + FileOps.q(shared.getAbsolutePath())
                     + " && chmod 644 " + FileOps.q(shared.getAbsolutePath())
                     + " && chown " + uid + ":" + uid + " " + FileOps.q(shared.getAbsolutePath());
-            FileOps.SuResult copyRes = FileOps.runSu(cmd);
+            FileOps.CmdResult copyRes = FileOps.runCmd(cmd);
 
             activity.runOnUiThread(() -> {
                 if (copyRes.code != 0 || !shared.exists()) {
