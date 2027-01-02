@@ -12,10 +12,11 @@ import java.util.Arrays;
 final class TerminalBuffer {
 
     static final int MAX_ROWS = 2000;
-    static final int DEFAULT_COLS = 80;
     static final int DEFAULT_FG = Color.WHITE;
     static final int DEFAULT_BG = Color.TRANSPARENT;
     static final int WIDE_CONT = -1;
+
+    private int cols = 42;
 
     static class ScreenState {
         ArrayList<Row> rows = new ArrayList<>();
@@ -63,6 +64,17 @@ final class TerminalBuffer {
 
     private int state = 0;
     private final StringBuilder csi = new StringBuilder();
+    private int pendingHighSurrogate = -1;
+
+    void setCols(int newCols) {
+        if (newCols < 20) newCols = 20;
+        if (newCols > 160) newCols = 160;
+        this.cols = newCols;
+    }
+
+    int getCols() {
+        return cols;
+    }
 
     void clear() {
         main.rows.clear();
@@ -88,6 +100,7 @@ final class TerminalBuffer {
         savedCol = 0;
         state = 0;
         csi.setLength(0);
+        pendingHighSurrogate = -1;
     }
 
     private Row ensureRow(int r) {
@@ -111,38 +124,78 @@ final class TerminalBuffer {
 
     void feed(String s) {
         if (s == null || s.isEmpty()) return;
+
         int i = 0;
         int len = s.length();
+
+        if (pendingHighSurrogate != -1) {
+            char c0 = s.charAt(0);
+            if (Character.isLowSurrogate(c0)) {
+                int cp = Character.toCodePoint((char) pendingHighSurrogate, c0);
+                pendingHighSurrogate = -1;
+                handleCodePoint(cp);
+                i = 1;
+            } else {
+                pendingHighSurrogate = -1;
+            }
+        }
+
         while (i < len) {
+            char ch = s.charAt(i);
+            if (Character.isHighSurrogate(ch) && i == len - 1) {
+                pendingHighSurrogate = ch;
+                break;
+            }
             int cp = s.codePointAt(i);
             int charCount = Character.charCount(cp);
-
-            if (state == 0) {
-                if (cp == 0x1b) state = 1;
-                else putCodePoint(cp);
-            } else if (state == 1) {
-                if (cp == '[') {
-                    state = 2;
-                    csi.setLength(0);
-                } else if (cp == ']') {
-                    state = 3;
-                    csi.setLength(0);
-                } else {
-                    state = 0;
-                }
-            } else if (state == 2) {
-                if (cp >= 0x40 && cp <= 0x7E) {
-                    handleCsi(csi.toString(), (char) cp);
-                    state = 0;
-                } else if (cp != 0x1b) {
-                    csi.appendCodePoint(cp);
-                }
-            } else if (state == 3) {
-                if (cp == 0x07) state = 0;
-                else if (cp == 0x1b) state = 1;
-            }
+            handleCodePoint(cp);
             i += charCount;
         }
+    }
+
+    private void handleCodePoint(int cp) {
+        if (state == 0) {
+            if (cp == 0x1b) {
+                state = 1;
+            } else {
+                putCodePoint(cp);
+            }
+        } else if (state == 1) {
+            if (cp == '[') {
+                state = 2;
+                csi.setLength(0);
+            } else if (cp == ']') {
+                state = 3;
+                csi.setLength(0);
+            } else if (isCharsetDesignator(cp)) {
+                state = 4;
+            } else {
+                state = 0;
+            }
+        } else if (state == 2) {
+            if (cp >= 0x40 && cp <= 0x7E) {
+                handleCsi(csi.toString(), (char) cp);
+                state = 0;
+            } else if (cp != 0x1b) {
+                csi.appendCodePoint(cp);
+            }
+        } else if (state == 3) {
+            if (cp == 0x07) {
+                state = 0;
+            } else if (cp == 0x1b) {
+                state = 5;
+            }
+        } else if (state == 4) {
+            state = 0;
+        } else if (state == 5) {
+            state = 0;
+        }
+    }
+
+    private static boolean isCharsetDesignator(int cp) {
+        return cp == '(' || cp == ')' || cp == '*' || cp == '+' ||
+                cp == '-' || cp == '.' || cp == '/' || cp == '#' ||
+                cp == ' ' || cp == '%';
     }
 
     private void putCodePoint(int cp) {
@@ -165,7 +218,7 @@ final class TerminalBuffer {
         }
         if (cp == '\t') {
             int next = ((active.cursorCol / 8) + 1) * 8;
-            active.cursorCol = Math.min(DEFAULT_COLS - 1, next);
+            active.cursorCol = Math.min(cols - 1, next);
             active.pendingWrap = false;
             return;
         }
@@ -180,7 +233,7 @@ final class TerminalBuffer {
             active.pendingWrap = false;
             ensureRow(active.cursorRow);
         }
-        if (wrapEnabled && active.cursorCol + w > DEFAULT_COLS) {
+        if (wrapEnabled && active.cursorCol + w > cols) {
             active.cursorRow++;
             active.cursorCol = 0;
             ensureRow(active.cursorRow);
@@ -189,7 +242,7 @@ final class TerminalBuffer {
         ensureRow(active.cursorRow);
         putCell(active.cursorRow, active.cursorCol, cp, w, currentFg, currentBg);
         active.cursorCol += w;
-        active.pendingWrap = wrapEnabled && active.cursorCol >= DEFAULT_COLS;
+        active.pendingWrap = wrapEnabled && active.cursorCol >= cols;
     }
 
     private void putCell(int r, int col, int cp, int cells, int fg, int bg) {
@@ -338,7 +391,7 @@ final class TerminalBuffer {
                 if (parts.length >= 2 && !parts[1].isEmpty()) c = parseIntSafe(parts[1]);
             }
             active.cursorRow = Math.max(0, Math.min(r - 1, MAX_ROWS - 1));
-            active.cursorCol = Math.max(0, Math.min(c - 1, DEFAULT_COLS - 1));
+            active.cursorCol = Math.max(0, Math.min(c - 1, cols - 1));
             active.pendingWrap = false;
             ensureRow(active.cursorRow);
             return;
@@ -355,7 +408,7 @@ final class TerminalBuffer {
             ensureRow(active.cursorRow);
         } else if (cmd == 'C') {
             int n = Math.max(1, parseIntSafe(params));
-            int maxCol = wrapEnabled ? DEFAULT_COLS - 1 : 1023;
+            int maxCol = wrapEnabled ? cols - 1 : 1023;
             active.cursorCol = Math.min(maxCol, active.cursorCol + n);
             active.pendingWrap = false;
         } else if (cmd == 'D') {
@@ -364,7 +417,7 @@ final class TerminalBuffer {
             active.pendingWrap = false;
         } else if (cmd == 'G') {
             int c = Math.max(1, parseIntSafe(params)) - 1;
-            active.cursorCol = Math.max(0, Math.min(c, DEFAULT_COLS - 1));
+            active.cursorCol = Math.max(0, Math.min(c, cols - 1));
             active.pendingWrap = false;
         } else if (cmd == 'd') {
             int r = Math.max(1, parseIntSafe(params)) - 1;
@@ -376,7 +429,7 @@ final class TerminalBuffer {
             savedCol = active.cursorCol;
         } else if (cmd == 'u') {
             active.cursorRow = Math.max(0, Math.min(savedRow, MAX_ROWS - 1));
-            active.cursorCol = Math.max(0, Math.min(savedCol, DEFAULT_COLS - 1));
+            active.cursorCol = Math.max(0, Math.min(savedCol, cols - 1));
             active.pendingWrap = false;
             ensureRow(active.cursorRow);
         }
@@ -464,7 +517,7 @@ final class TerminalBuffer {
             if (cursorVisible && r == active.cursorRow && active.cursorCol >= renderCols) {
                 renderCols = active.cursorCol + 1;
             }
-            if (renderCols > DEFAULT_COLS && wrapEnabled) renderCols = DEFAULT_COLS;
+            if (wrapEnabled && renderCols > cols) renderCols = cols;
 
             while (renderCols > 0) {
                 int c = renderCols - 1;
