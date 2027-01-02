@@ -76,7 +76,7 @@ public class MainActivity extends Activity {
         titleBox.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("Root Terminal · Script & File Manager");
+        sub.setText("Local Terminal · Script & File Manager");
         sub.setTextColor(GlassUi.TEXT_SECONDARY);
         sub.setTextSize(11);
         titleBox.addView(sub);
@@ -153,7 +153,7 @@ public class MainActivity extends Activity {
         termHeader.addView(space());
 
         TextView termTitle = new TextView(this);
-        termTitle.setText("root@android · pty");
+        termTitle.setText("android@local · pty");
         termTitle.setTextColor(GlassUi.TEXT_SECONDARY);
         termTitle.setTextSize(11);
         termTitle.setTypeface(Typeface.MONOSPACE);
@@ -244,7 +244,7 @@ public class MainActivity extends Activity {
         setContentView(rootFrame);
 
         buffer.clear();
-        appendRaw("Glass Launcher 就绪。\n点击「选择脚本」选择并运行脚本，或使用「文件管理」。\n\n");
+        appendRaw("Local Launcher 就绪。\n点击「选择脚本」选择并运行脚本，或使用「文件管理」。\n\n");
 
         handleOpenIntent(getIntent());
     }
@@ -352,13 +352,13 @@ public class MainActivity extends Activity {
         final String target = rawTarget.trim();
 
         new Thread(() -> {
-            if (!Shell.existsAsRoot(target)) {
+            if (!Shell.existsAsSystem(target)) {
                 runOnUiThread(() -> Toast.makeText(this,
                         "脚本不存在: " + target, Toast.LENGTH_SHORT).show());
                 return;
             }
 
-            final boolean isElf = Shell.isElfAsRoot(target);
+            final boolean isElf = Shell.isElfAsSystem(target);
 
             int slash = target.lastIndexOf('/');
             String dir = slash > 0 ? target.substring(0, slash) : "/";
@@ -401,7 +401,7 @@ public class MainActivity extends Activity {
                 renderScheduled = false;
                 buffer.clear();
                 termView.setText("");
-                appendRaw("启动命令: " + cmd + "\n\n");
+                appendRaw("启动脚本: " + FileOps.basename(target) + "\n\n");
                 setRunningUi(true);
                 session = Shell.startInteractive(cmd, new Shell.Sink() {
                     @Override
