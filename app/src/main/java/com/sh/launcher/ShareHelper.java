@@ -27,13 +27,13 @@ final class ShareHelper {
         Toast.makeText(activity, "准备分享...", Toast.LENGTH_SHORT).show();
 
         new Thread(() -> {
-            if (!Shell.existsAsRoot(path)) {
+            if (!Shell.existsAsSystem(path)) {
                 activity.runOnUiThread(() ->
                         Toast.makeText(activity, "文件不存在: " + path, Toast.LENGTH_LONG).show());
                 return;
             }
 
-            FileOps.SuResult dirCheck = FileOps.runSu("test -d " + FileOps.q(path));
+            FileOps.CmdResult dirCheck = FileOps.runCmd("test -d " + FileOps.q(path));
             boolean isDir = dirCheck.code == 0;
 
             if (isDir) {
@@ -56,7 +56,7 @@ final class ShareHelper {
                     + " && chmod 644 " + FileOps.q(dst.getAbsolutePath())
                     + " && chown " + uid + ":" + uid + " " + FileOps.q(dst.getAbsolutePath());
 
-            FileOps.SuResult res = FileOps.runSu(cmd);
+            FileOps.CmdResult res = FileOps.runCmd(cmd);
             if (res.code != 0 || !dst.exists()) {
                 final String err = res.text().trim();
                 activity.runOnUiThread(() -> Toast.makeText(activity,
@@ -86,7 +86,7 @@ final class ShareHelper {
         new Thread(() -> {
             ArrayList<String> valid = new ArrayList<>();
             for (String p : paths) {
-                if (p != null && !p.trim().isEmpty() && Shell.existsAsRoot(p)) {
+                if (p != null && !p.trim().isEmpty() && Shell.existsAsSystem(p)) {
                     valid.add(p);
                 }
             }
@@ -120,8 +120,7 @@ final class ShareHelper {
         final File stageDir = new File(shareDir, "stage_" + ts);
         final int uid = Process.myUid();
 
-        // 判断系统是否支持 zip
-        FileOps.SuResult zipCheck = FileOps.runSu(
+        FileOps.CmdResult zipCheck = FileOps.runCmd(
                 "command -v zip >/dev/null 2>&1 || busybox --list 2>/dev/null | grep -qx zip");
         final boolean useZip = zipCheck.code == 0;
         final String ext = useZip ? ".zip" : ".tar.gz";
@@ -163,7 +162,7 @@ final class ShareHelper {
         cmd.append("chown ").append(uid).append(":").append(uid)
                 .append(" ").append(FileOps.q(outFile.getAbsolutePath())).append("; ");
 
-        FileOps.SuResult res = FileOps.runSu(cmd.toString());
+        FileOps.CmdResult res = FileOps.runCmd(cmd.toString());
         if (res.code != 0 || !outFile.exists()) {
             final String err = res.text().trim();
             activity.runOnUiThread(() -> Toast.makeText(activity,
