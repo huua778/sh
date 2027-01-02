@@ -20,7 +20,6 @@ final class ExternalFileHelper {
 
     static String resolvePath(Activity activity, Intent intent) {
         if (activity == null || intent == null) return null;
-
         Uri uri = extractUri(intent);
         if (uri == null) return null;
 
@@ -28,23 +27,20 @@ final class ExternalFileHelper {
 
         if ("file".equalsIgnoreCase(scheme)) {
             String p = uri.getPath();
-            if (p != null && Shell.existsAsRoot(p)) return p;
+            if (p != null && Shell.existsAsSystem(p)) return p;
         }
 
         if ("content".equalsIgnoreCase(scheme)) {
-            // 1) 尝试从 URI 直接解析真实路径
             String real = tryResolveContentUri(activity, uri);
-            if (real != null && !real.isEmpty() && Shell.existsAsRoot(real)) {
+            if (real != null && !real.isEmpty() && Shell.existsAsSystem(real)) {
                 return real;
             }
 
-            // 2) 尝试 MediaStore DATA
             String dataPath = queryDataColumn(activity, uri);
-            if (dataPath != null && !dataPath.isEmpty() && Shell.existsAsRoot(dataPath)) {
+            if (dataPath != null && !dataPath.isEmpty() && Shell.existsAsSystem(dataPath)) {
                 return dataPath;
             }
 
-            // 3) 用文件名在常见目录和 root find 搜索
             String name = queryDisplayName(activity, uri);
             if (name == null || name.isEmpty()) {
                 name = uri.getLastPathSegment();
@@ -54,13 +50,12 @@ final class ExternalFileHelper {
                 String quick = findInCommonDirs(name);
                 if (quick != null) return quick;
 
-                String found = findFileByRoot(name);
+                String found = findFileBySearch(name);
                 if (found != null && !found.isEmpty()) {
                     return found;
                 }
             }
 
-            // 4) 兜底复制到私有目录
             return copyContentUri(activity, uri);
         }
 
@@ -89,7 +84,6 @@ final class ExternalFileHelper {
         if (rawPath == null) rawPath = "";
         String decoded = Uri.decode(rawPath);
 
-        // ExternalStorageProvider：/document/primary%3ADownload%2Ffoo.sh
         if ("com.android.externalstorage.documents".equals(authority)) {
             String key = "/document/";
             int idx = decoded.indexOf(key);
@@ -119,12 +113,11 @@ final class ExternalFileHelper {
                         base = "/storage/" + vol + "/";
                     }
                     String candidate = base + combined;
-                    if (Shell.existsAsRoot(candidate)) return candidate;
+                    if (Shell.existsAsSystem(candidate)) return candidate;
                 }
             }
         }
 
-        // 通用 FileProvider 路径
         String lower = decoded.toLowerCase(Locale.ROOT);
         String[] markers = {
                 "/external/",
@@ -136,38 +129,35 @@ final class ExternalFileHelper {
             if (idx >= 0) {
                 String rest = decoded.substring(idx + marker.length());
                 String candidate = "/storage/emulated/0/" + rest;
-                if (Shell.existsAsRoot(candidate)) return candidate;
+                if (Shell.existsAsSystem(candidate)) return candidate;
                 candidate = "/sdcard/" + rest;
-                if (Shell.existsAsRoot(candidate)) return candidate;
+                if (Shell.existsAsSystem(candidate)) return candidate;
             }
         }
 
-        // 已经是绝对路径
         if (decoded.startsWith("/sdcard/") || decoded.startsWith("/storage/")
                 || decoded.startsWith("/data/")) {
-            if (Shell.existsAsRoot(decoded)) return decoded;
+            if (Shell.existsAsSystem(decoded)) return decoded;
         }
 
-        // 从 path 提取 Android/data、Download、Tencent 等片段
         int idx = decoded.indexOf("/Android/data/");
         if (idx >= 0) {
             String candidate = "/sdcard" + decoded.substring(idx);
-            if (Shell.existsAsRoot(candidate)) return candidate;
+            if (Shell.existsAsSystem(candidate)) return candidate;
         }
         idx = decoded.indexOf("/Download/");
         if (idx >= 0) {
             String rest = decoded.substring(idx + "/Download/".length());
             String candidate = "/sdcard/Download/" + rest;
-            if (Shell.existsAsRoot(candidate)) return candidate;
+            if (Shell.existsAsSystem(candidate)) return candidate;
         }
         idx = decoded.indexOf("/Tencent/");
         if (idx >= 0) {
             String rest = decoded.substring(idx + "/Tencent/".length());
             String candidate = "/sdcard/Tencent/" + rest;
-            if (Shell.existsAsRoot(candidate)) return candidate;
+            if (Shell.existsAsSystem(candidate)) return candidate;
         }
 
-        // 最后一段作为文件名尝试常见目录
         String name = uri.getLastPathSegment();
         if (name != null) {
             name = Uri.decode(name);
@@ -212,12 +202,12 @@ final class ExternalFileHelper {
         dirs.add("/sdcard/");
         for (String dir : dirs) {
             String candidate = dir + name;
-            if (Shell.existsAsRoot(candidate)) return candidate;
+            if (Shell.existsAsSystem(candidate)) return candidate;
         }
         return null;
     }
 
-    private static String findFileByRoot(String name) {
+    private static String findFileBySearch(String name) {
         String escaped = name.replace("'", "'\\''");
 
         String[] searchDirs = {
@@ -237,20 +227,19 @@ final class ExternalFileHelper {
         }
 
         String cmd = "find " + sb + " -type f -name '" + escaped + "' 2>/dev/null | head -n 1";
-        FileOps.SuResult res = FileOps.runSu(cmd);
+        FileOps.CmdResult res = FileOps.runCmd(cmd);
         String out = res.text().trim();
         if (!out.isEmpty()) {
             String first = out.split("\\r?\\n")[0].trim();
-            if (Shell.existsAsRoot(first)) return first;
+            if (Shell.existsAsSystem(first)) return first;
         }
 
-        // 还找不到时扩大到 /sdcard
         cmd = "find /sdcard -type f -name '" + escaped + "' 2>/dev/null | head -n 1";
-        res = FileOps.runSu(cmd);
+        res = FileOps.runCmd(cmd);
         out = res.text().trim();
         if (!out.isEmpty()) {
             String first = out.split("\\r?\\n")[0].trim();
-            if (Shell.existsAsRoot(first)) return first;
+            if (Shell.existsAsSystem(first)) return first;
         }
         return null;
     }
