@@ -37,13 +37,9 @@ final class ArchiveOps {
         AlertDialog.Builder b = new AlertDialog.Builder(activity);
         b.setTitle("压缩包: " + name);
         b.setItems(items, (dialog, which) -> {
-            if (which == 0) {
-                viewArchive(activity, path, onChanged);
-            } else if (which == 1) {
-                extractArchive(activity, path, false, onChanged);
-            } else {
-                extractArchive(activity, path, true, onChanged);
-            }
+            if (which == 0) viewArchive(activity, path, onChanged);
+            else if (which == 1) extractArchive(activity, path, false, onChanged);
+            else extractArchive(activity, path, true, onChanged);
         });
         b.setNegativeButton("取消", null);
         GlassUi.showDialog(b);
@@ -53,7 +49,7 @@ final class ArchiveOps {
                             final Runnable onChanged) {
         Toast.makeText(activity, "读取压缩包列表...", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
-            FileOps.SuResult res = FileOps.runSu(buildListCommand(path));
+            FileOps.CmdResult res = FileOps.runCmd(buildListCommand(path));
             final String text;
             if (res.code != 0 && res.text().trim().isEmpty()) {
                 text = "读取失败（返回码 " + res.code + "）\n系统可能缺少对应解压命令。";
@@ -146,8 +142,8 @@ final class ArchiveOps {
         Toast.makeText(activity, "开始解压...", Toast.LENGTH_SHORT).show();
 
         new Thread(() -> {
-            FileOps.runSu("mkdir -p " + FileOps.q(dest));
-            FileOps.SuResult res = FileOps.runSu(buildExtractCommand(path, dest));
+            FileOps.runCmd("mkdir -p " + FileOps.q(dest));
+            FileOps.CmdResult res = FileOps.runCmd(buildExtractCommand(path, dest));
             final boolean ok = res.code == 0;
             final String out = res.text();
             final String destFinal = dest;
@@ -270,7 +266,7 @@ final class ArchiveOps {
                     + "; else echo NO_ZIP_TOOL; exit 3; fi";
         }
 
-        FileOps.SuResult res = FileOps.runSu(cmd);
+        FileOps.CmdResult res = FileOps.runCmd(cmd);
 
         if (res.code == 3 && !tarMode) {
             String fallbackName = finalName.endsWith(".zip")
@@ -279,7 +275,7 @@ final class ArchiveOps {
             String fallbackCmd = "cd " + FileOps.q(currentDir) + " && rm -f "
                     + FileOps.q(fallbackName) + " && tar -czf "
                     + FileOps.q(fallbackName) + " " + names;
-            FileOps.SuResult res2 = FileOps.runSu(fallbackCmd);
+            FileOps.CmdResult res2 = FileOps.runCmd(fallbackCmd);
 
             activity.runOnUiThread(() -> {
                 if (res2.code == 0) {
