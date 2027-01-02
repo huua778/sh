@@ -20,6 +20,9 @@ public final class Shell {
     public static final String EXEC_KEY = "exec_path";
     private static String execBinPath = "su";
 
+    private static int terminalCols = 42;
+    private static int terminalRows = 40;
+
     public static void init(Context ctx) {
         SharedPreferences sp = ctx.getApplicationContext()
                 .getSharedPreferences("launcher_cfg", Context.MODE_PRIVATE);
@@ -30,6 +33,11 @@ public final class Shell {
     }
 
     public static String execBin() { return execBinPath; }
+
+    public static void setTerminalSize(int cols, int rows) {
+        if (cols >= 20 && cols <= 200) terminalCols = cols;
+        if (rows >= 10 && rows <= 200) terminalRows = rows;
+    }
 
     public static void saveExecBin(Context ctx, String path) {
         String v = path == null ? "" : path.trim();
@@ -235,8 +243,9 @@ public final class Shell {
         new Thread(() -> {
             int exit = -1;
             try {
-                String env = "export TERM=xterm-256color LINES=40 COLUMNS=80; "
-                        + "stty cols 80 rows 40 2>/dev/null; ";
+                String env = "export TERM=xterm-256color LINES=" + terminalRows
+                        + " COLUMNS=" + terminalCols + "; "
+                        + "stty cols " + terminalCols + " rows " + terminalRows + " 2>/dev/null; ";
 
                 String inner = env + cmdStr;
                 String escaped = inner.replace("'", "'\\''");
